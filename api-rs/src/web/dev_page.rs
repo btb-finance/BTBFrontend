@@ -337,6 +337,58 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
         }
     }));
 
+    paths.insert("/api/v1/rewards/status".into(), json!({
+        "get": {
+            "operationId": "get_rewards_status",
+            "summary": "BTB Mining status: level (1-8), multiplier, shields, 5 daily quests, chest & Market Call",
+            "tags": ["BTB Mining"],
+            "parameters": [{ "name": "wallet", "in": "query", "schema": { "type": "string" } }],
+            "responses": { "200": { "description": "JSON mining state" } }
+        }
+    }));
+    paths.insert("/api/v1/rewards/checkin".into(), json!({
+        "post": {
+            "operationId": "post_rewards_checkin",
+            "summary": "Tap to Mine daily check-in (cookie or EIP-191 session)",
+            "tags": ["BTB Mining"],
+            "responses": { "200": { "description": "Check-in result" } }
+        }
+    }));
+    paths.insert("/api/v1/rewards/chest".into(), json!({
+        "post": {
+            "operationId": "post_rewards_chest",
+            "summary": "Open Daily Chest after completing 3 of 5 quests (+30 XP * multiplier & Shield charge)",
+            "tags": ["BTB Mining"],
+            "responses": { "200": { "description": "Chest reward" } }
+        }
+    }));
+    paths.insert("/api/v1/rewards/predict".into(), json!({
+        "post": {
+            "operationId": "post_rewards_predict",
+            "summary": "Submit Daily Market Call prediction (up/down on BTC, ETH, or BTB)",
+            "tags": ["BTB Mining"],
+            "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["direction"], "properties": { "asset": { "type": "string", "default": "BTC" }, "direction": { "type": "string", "enum": ["up", "down"] } } } } } },
+            "responses": { "200": { "description": "Recorded prediction" } }
+        }
+    }));
+    paths.insert("/api/v1/rewards/upgrade".into(), json!({
+        "post": {
+            "operationId": "post_rewards_upgrade",
+            "summary": "Level Up BTB Mining rank when next-level requirements are met",
+            "tags": ["BTB Mining"],
+            "responses": { "200": { "description": "New level and multiplier" } }
+        }
+    }));
+    paths.insert("/api/v1/rewards/partner-domain".into(), json!({
+        "post": {
+            "operationId": "post_rewards_partner_domain",
+            "summary": "Link your website to your signed-in wallet to earn 10% to 20% BTB Mining partner XP. Needs a DNS TXT record _btb.yourapp.com with your wallet address",
+            "tags": ["BTB Mining"],
+            "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["domain"], "properties": { "domain": { "type": "string" } } } } } },
+            "responses": { "200": { "description": "Linked website and wallet" } }
+        }
+    }));
+
     // Always-paid x402 routes (x402scan and other marketplaces list these). The /api/v1 routes above stay free.
     let mut paid: Vec<(&String, &Value)> = defs.iter().filter(|(n, _)| crate::x402::paid_listed(n)).collect();
     paid.sort_by(|a, b| a.0.cmp(b.0));
@@ -437,7 +489,7 @@ body{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Robot
 .nav{margin-top:.7em;font-size:.9rem}
 </style></head>
 <body>
-<div class="top"><h1>BTB Finance API reference</h1><p class="nav"><a href="/developers">Back to API</a></p></div>
+<div class="top"><h1>BTB Finance API reference</h1><p class="nav"><a href="/developers">Back to API</a> &middot; <a href="/developers/examples#btb-mining">BTB Mining Partner API &amp; Embed</a></p></div>
 <div id="swagger-ui"></div>
 <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js" defer></script>
 <script>window.onload=function(){SwaggerUIBundle({url:"/openapi.json",dom_id:"#swagger-ui",deepLinking:true,defaultModelsExpandDepth:-1,docExpansion:"list"})};</script>
@@ -543,4 +595,37 @@ console.log(await r.json());</pre><button data-copy="ex6">Copy</button></div>
   "mcpServers": {
     "btb-finance": { "type": "http", "url": "{BASE}/" }
   }
-}</pre><button data-copy="ex7">Copy</button></div>"##;
+}</pre><button data-copy="ex7">Copy</button></div>
+
+<h2 class="qh" id="btb-mining">BTB Mining Partner API &amp; Embed</h2>
+<p class="qp">Every <code>/api/v1/*</code> call works as before. Pass optional <code>X-BTB-Partner</code> (your EVM wallet or 8-char code) and <code>X-BTB-User</code> (end-user wallet) headers on any request so both your users and your team earn BTB Mining XP—or register your domain once for zero-code attribution via <code>Origin</code>/<code>Referer</code>.</p>
+<div class="copybox"><pre class="code" id="ex8"># Optional headers on any /api/v1/* endpoint (100% backward compatible):
+curl -s {BASE}/api/v1/price/BTC \
+  -H 'X-BTB-Partner: 0xYourPartnerWallet' \
+  -H 'X-BTB-User: 0xUserWallet'
+
+# Or link your website once, without code changes:
+# 1. Add a DNS TXT record: _btb.yourapp.com = 0xYourPartnerWallet
+# 2. Signed in on btb.finance with that wallet, send:
+curl -s -X POST {BASE}/api/v1/rewards/partner-domain \
+  -H 'content-type: application/json' -H 'cookie: YOUR_SESSION_COOKIE' \
+  -d '{"domain": "yourapp.com"}'</pre><button data-copy="ex8">Copy</button></div>
+<p class="qp">Five CORS-enabled JSON endpoints run the whole game: check in, quests, chest, Market Call and level up. AI apps use one tool for all of it: <code>manage</code> with the action <code>mining</code> at <code>btb.finance/api/mcp</code>.</p>
+<div class="copybox"><pre class="code" id="ex9"># 1. Read level, multiplier, shields, quests, chest &amp; prediction state
+curl -s "{BASE}/api/v1/rewards/status?wallet=0xUserWallet"
+
+# 2. Check in for today
+curl -s -X POST {BASE}/api/v1/rewards/checkin -H 'content-type: application/json' -d '{}'
+
+# 3. Open the chest (after 3 of 5 quests)
+curl -s -X POST {BASE}/api/v1/rewards/chest -H 'content-type: application/json' -d '{}'
+
+# 4. Market Call: up or down in 24 hours
+curl -s -X POST {BASE}/api/v1/rewards/predict -H 'content-type: application/json' \
+  -d '{"asset": "BTC", "direction": "up"}'
+
+# 5. Level Up when next-level requirements are met
+curl -s -X POST {BASE}/api/v1/rewards/upgrade -H 'content-type: application/json' -d '{}'</pre><button data-copy="ex9">Copy</button></div>
+<p class="qp">Drop a compact BTB Mining card into any website with one script tag:</p>
+<div class="copybox"><pre class="code" id="ex10">&lt;div id="btb-mine" data-partner="0xYourPartnerWallet"&gt;&lt;/div&gt;
+&lt;script src="https://btb.finance/embed/mine.js" defer&gt;&lt;/script&gt;</pre><button data-copy="ex10">Copy</button></div>"##;

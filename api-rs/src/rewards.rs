@@ -77,7 +77,22 @@ CREATE TABLE IF NOT EXISTS rw_built (link_id text NOT NULL, chain bigint NOT NUL
   data_hash text NOT NULL, title text NOT NULL, created_at bigint NOT NULL, PRIMARY KEY (chain, wallet, to_addr, data_hash));
 CREATE INDEX IF NOT EXISTS rw_built_link ON rw_built (link_id);
 CREATE TABLE IF NOT EXISTS rw_lp (wallet text PRIMARY KEY, ok boolean NOT NULL, usd double precision NOT NULL, checked_at bigint NOT NULL);
-CREATE TABLE IF NOT EXISTS rw_meta (key text PRIMARY KEY, value jsonb NOT NULL)
+CREATE TABLE IF NOT EXISTS rw_meta (key text PRIMARY KEY, value jsonb NOT NULL);
+ALTER TABLE rw_users ADD COLUMN IF NOT EXISTS level int NOT NULL DEFAULT 1;
+ALTER TABLE rw_users ADD COLUMN IF NOT EXISTS highest_level int NOT NULL DEFAULT 1;
+ALTER TABLE rw_users ADD COLUMN IF NOT EXISTS active_days int NOT NULL DEFAULT 0;
+ALTER TABLE rw_users ADD COLUMN IF NOT EXISTS qualifying_actions int NOT NULL DEFAULT 0;
+ALTER TABLE rw_users ADD COLUMN IF NOT EXISTS shields int NOT NULL DEFAULT 0;
+ALTER TABLE rw_users ADD COLUMN IF NOT EXISTS chest_count int NOT NULL DEFAULT 0;
+ALTER TABLE rw_users ADD COLUMN IF NOT EXISTS last_active_epoch int;
+ALTER TABLE rw_users ADD COLUMN IF NOT EXISTS hold_streak_weeks int NOT NULL DEFAULT 0;
+ALTER TABLE rw_users ADD COLUMN IF NOT EXISTS level_btb_floor double precision NOT NULL DEFAULT 0;
+ALTER TABLE rw_users ADD COLUMN IF NOT EXISTS partner text;
+ALTER TABLE rw_built ADD COLUMN IF NOT EXISTS partner text;
+CREATE TABLE IF NOT EXISTS rw_quests (wallet text NOT NULL, day bigint NOT NULL, quest_id text NOT NULL, track text NOT NULL, completed_at bigint NOT NULL, PRIMARY KEY (wallet, day, quest_id));
+CREATE INDEX IF NOT EXISTS rw_quests_wallet ON rw_quests (wallet, day DESC);
+CREATE TABLE IF NOT EXISTS rw_predictions (wallet text NOT NULL, day bigint NOT NULL, asset text NOT NULL, direction text NOT NULL, entry_price double precision NOT NULL, settled boolean NOT NULL DEFAULT false, won boolean, created_at bigint NOT NULL, PRIMARY KEY (wallet, day));
+CREATE TABLE IF NOT EXISTS rw_partner_domains (domain text PRIMARY KEY, wallet text NOT NULL, created_at bigint NOT NULL)
 "#;
 
 pub async fn init(db: &Option<PgPool>) {
@@ -88,9 +103,26 @@ pub async fn init(db: &Option<PgPool>) {
             return;
         }
     }
+    if let Err(e) = welcome_earlier_users(&pool).await {
+        tracing::warn!(error = %e, "rewards: earlier users not moved to level 3 yet");
+    }
     let live = meta_get(&pool, "live").await.and_then(|v| v.as_bool()).unwrap_or(false);
     LIVE.store(live, std::sync::atomic::Ordering::Relaxed);
     let _ = DB.set(pool);
+}
+
+/// Once: a wallet that checked in before there were levels starts at level 3 (1.0x), so its XP does not fall, with its
+/// days and transactions counted.
+async fn welcome_earlier_users(db: &PgPool) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    if sqlx::query("INSERT INTO rw_meta (key, value) VALUES ('levels_started', 'true') ON CONFLICT DO NOTHING").execute(&mut *tx).await?.rows_affected() == 1 {
+        sqlx::query(
+            "UPDATE rw_users u SET level = 3, highest_level = 3, active_days = greatest(active_days, checkins),
+             qualifying_actions = greatest(qualifying_actions, (SELECT count(*) FROM rw_awards a WHERE a.wallet = u.wallet AND a.key LIKE 'txday:%')::int)
+             WHERE checkins > 0 AND level < 3",
+        ).execute(&mut *tx).await?;
+    }
+    tx.commit().await
 }
 
 static LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -161,6 +193,226 @@ const LOOKUPS_PER_CALLER: usize = 20;
 const REFERRAL_REASON: &str = "A friend you invited earned XP";
 /// The balance a payout needs, in BTB.
 pub const MIN_PAYOUT_BTB: f64 = (MIN_PAYOUT_RAW / MIN_SEND_RAW) as f64;
+pub const CHEST_XP: f64 = 30.0;
+const MARKET_CALL_XP: f64 = 20.0;
+const CALL_WON_REASON: &str = "Your Market Call was right";
+const INTEGRATOR_XP_PER_TOOL: f64 = 5.0;
+const INTEGRATOR_XP_DAILY_CAP: f64 = 50.0;
+
+// ── BTB Mining 8-level progression rules ────────────────────────────────────
+
+pub fn level_name(level: i32) -> &'static str {
+    match level.clamp(1, 8) {
+        1 => "Cub",
+        2 => "Scout",
+        3 => "Forager",
+        4 => "Hunter",
+        5 => "Grizzly",
+        6 => "Kodiak",
+        7 => "Polar",
+        _ => "Ursa Major",
+    }
+}
+
+pub fn level_multiplier(level: i32) -> f64 {
+    match level.clamp(1, 8) {
+        1 => 0.25,
+        2 => 0.50,
+        3 => 1.00,
+        4 => 1.25,
+        5 => 1.50,
+        6 => 1.75,
+        7 => 2.00,
+        _ => 2.50,
+    }
+}
+
+pub fn level_usd_requirement(level: i32) -> f64 {
+    match level.clamp(1, 8) {
+        1..=3 => 0.0,
+        4 => 10.0,
+        5 => 50.0,
+        6 => 100.0,
+        7 => 500.0,
+        _ => 1000.0,
+    }
+}
+
+pub fn bear_fast_track_level(bears: u64) -> i32 {
+    match bears {
+        10.. => 8,
+        5..=9 => 7,
+        3..=4 => 6,
+        1..=2 => 5,
+        _ => 0,
+    }
+}
+
+pub fn partner_share_rate(btb_usd: f64, active_l3_users: i64) -> f64 {
+    if btb_usd >= 1000.0 && active_l3_users >= 50 {
+        0.20
+    } else if btb_usd >= 100.0 && active_l3_users >= 10 {
+        0.15
+    } else {
+        0.10
+    }
+}
+
+fn level_active_days_req(level: i32) -> i32 {
+    match level.clamp(1, 8) {
+        1 => 0,
+        2 => 3,
+        3 => 7,
+        4 => 14,
+        5 => 21,
+        6 => 30,
+        7 => 45,
+        _ => 60,
+    }
+}
+
+fn level_actions_req(level: i32) -> i32 {
+    match level.clamp(1, 8) {
+        1 => 0,
+        2 => 2,
+        3 => 1,
+        4 => 15,
+        5 => 35,
+        6 => 75,
+        7 => 150,
+        _ => 300,
+    }
+}
+
+fn max_shields_for_level(level: i32) -> i32 {
+    if level >= 7 {
+        2
+    } else if level >= 4 {
+        1
+    } else {
+        0
+    }
+}
+
+fn hold_streak_multiplier(hold_streak_weeks: i32) -> f64 {
+    1.0 + 0.1 * hold_streak_weeks.clamp(0, 5) as f64
+}
+
+#[cfg(test)]
+fn decay_step(level: i32, shields: i32) -> (i32, i32) {
+    if level <= 1 {
+        (1, shields.max(0))
+    } else if shields > 0 {
+        (level, shields - 1)
+    } else {
+        ((level - 1).max(1), 0)
+    }
+}
+
+fn is_wallet(s: &str) -> bool {
+    s.len() == 42 && s.starts_with("0x") && s[2..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn normalize_domain(raw: &str) -> Option<String> {
+    let s = raw.trim().to_lowercase();
+    let s = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")).unwrap_or(&s);
+    let host = s.split('/').next().unwrap_or("").split('?').next().unwrap_or("").split('#').next().unwrap_or("");
+    let host = host.split(':').next().unwrap_or("").trim_matches('.');
+    if host.is_empty() || host.len() > 253 || !host.contains('.') || !host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+        return None;
+    }
+    Some(host.to_string())
+}
+
+fn caller_partner() -> Option<String> {
+    crate::CALLER_PARTNER.try_with(|p| p.clone()).ok().flatten().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty())
+}
+
+fn caller_user() -> Option<String> {
+    crate::CALLER_USER.try_with(|u| u.clone()).ok().flatten().map(|s| s.trim().to_lowercase()).filter(|s| is_wallet(s))
+}
+
+async fn resolve_partner_wallet(db: &PgPool, raw: &str) -> Option<String> {
+    let s = raw.trim().to_lowercase();
+    if is_wallet(&s) {
+        return Some(s);
+    }
+    if s.len() == 8 && s.chars().all(|c| c.is_ascii_hexdigit()) {
+        let hits: Vec<String> = sqlx::query_scalar("SELECT wallet FROM rw_users WHERE wallet LIKE $1 LIMIT 2")
+            .bind(format!("0x{s}%")).fetch_all(db).await.unwrap_or_default();
+        if hits.len() == 1 {
+            return Some(hits[0].clone());
+        }
+    }
+    None
+}
+
+async fn credit_partner(db: &PgPool, partner_raw: &str, user_wallet: &str, base_xp: f64, btb_price: Option<f64>) {
+    if !(base_xp > 0.0) {
+        return;
+    }
+    let Some(partner) = resolve_partner_wallet(db, partner_raw).await else { return };
+    if partner == user_wallet {
+        return;
+    }
+    let epoch = epoch_at(now_ms()) as i32;
+    let active_l3: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT u.wallet) FROM rw_users u JOIN rw_points p ON p.wallet = u.wallet AND p.epoch = $1 WHERE u.partner = $2 AND u.level >= 3 AND p.points > 0",
+    )
+    .bind(epoch).bind(&partner).fetch_one(db).await.unwrap_or(0);
+    let partner_btb: f64 = sqlx::query_scalar("SELECT coalesce(btb_at_checkin, 0) FROM rw_users WHERE wallet = $1")
+        .bind(&partner).fetch_optional(db).await.ok().flatten().unwrap_or(0.0);
+    let btb_usd = btb_price.map(|p| partner_btb * p).unwrap_or(0.0);
+    let rate = partner_share_rate(btb_usd, active_l3);
+    let bonus = (base_xp * rate * 100.0).round() / 100.0;
+    if bonus > 0.0 {
+        let _ = award_in(db, &partner, bonus, "Partner bonus XP", None, true).await;
+    }
+}
+
+/// The DNS name that proves who owns a website: a TXT record there holds the partner's wallet.
+fn proof_name(host: &str) -> String {
+    format!("_btb.{}", host.strip_prefix("www.").unwrap_or(host))
+}
+
+fn proves(answer: &Value, wallet: &str) -> bool {
+    answer["Answer"].as_array().into_iter().flatten().filter_map(|a| a["data"].as_str()).any(|t| t.trim_matches('"').trim().eq_ignore_ascii_case(wallet))
+}
+
+/// Links a website to a partner's wallet, once its DNS says so: else anyone could take the XP of someone else's site.
+pub async fn register_partner_domain(http: &reqwest::Client, domain: &str, wallet: &str) -> Result<Value, String> {
+    let db = db().ok_or("no database")?;
+    let host = normalize_domain(domain).ok_or("Invalid domain name")?;
+    let w = wallet.trim().to_lowercase();
+    if !is_wallet(&w) {
+        return Err("Invalid wallet address".into());
+    }
+    let name = proof_name(&host);
+    let answer: Value = http.get("https://cloudflare-dns.com/dns-query").query(&[("name", name.as_str()), ("type", "TXT")]).header("accept", "application/dns-json")
+        .timeout(Duration::from_secs(8)).send().await.map_err(|_| "The DNS check did not answer. Try again in a minute.")?
+        .json().await.map_err(|_| "The DNS check did not answer. Try again in a minute.")?;
+    if !proves(&answer, &w) {
+        return Err(format!("To show that {host} is yours, add a DNS TXT record named {name} with the value {w}, wait a few minutes and send this again."));
+    }
+    sqlx::query("INSERT INTO rw_partner_domains (domain, wallet, created_at) VALUES ($1, $2, $3) ON CONFLICT (domain) DO UPDATE SET wallet = EXCLUDED.wallet, created_at = EXCLUDED.created_at")
+        .bind(&host).bind(&w).bind(now_ms()).execute(db).await.map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "domain": host, "wallet": w }))
+}
+
+pub async fn resolve_partner_domain(origin: &str) -> Option<String> {
+    let db = db()?;
+    let host = normalize_domain(origin)?;
+    if let Some(w) = sqlx::query_scalar::<_, String>("SELECT wallet FROM rw_partner_domains WHERE domain = $1")
+        .bind(&host).fetch_optional(db).await.ok().flatten()
+    {
+        return Some(w);
+    }
+    if let Some(bare) = host.strip_prefix("www.") {
+        return sqlx::query_scalar::<_, String>("SELECT wallet FROM rw_partner_domains WHERE domain = $1")
+            .bind(bare).fetch_optional(db).await.ok().flatten();
+    }
+    None
+}
 
 // ── Awarding XP ─────────────────────────────────────────────────────────────
 
@@ -259,6 +511,19 @@ pub async fn held(http: &reqwest::Client, wallet: &str) -> Option<f64> {
     balance_of(http, BTB, wallet, "latest").await.ok().map(to_f)
 }
 
+async fn bear_count(http: &reqwest::Client, wallet: &str) -> u64 {
+    bears_read(http, wallet).await.unwrap_or(0)
+}
+
+/// Bears held and staked; None when one of the two could not be read.
+async fn bears_read(http: &reqwest::Client, wallet: &str) -> Option<u64> {
+    let (held, staked) = futures::join!(
+        balance_of(http, BEAR, wallet, "latest"),
+        call(http, crate::btb::STAKING, format!("{}{}", sel("stakedCountOf(address)"), word_addr(wallet)), "latest"),
+    );
+    Some(u64::try_from(held.ok()?).ok()?.saturating_add(u64::try_from(staked.ok()?).ok()?))
+}
+
 async fn btb_now_and_before(http: &reqwest::Client, wallet: &str) -> (Option<f64>, Option<f64>) {
     let now = balance_of(http, BTB, wallet, "latest").await.ok().map(to_f);
     let mut b = [0u8; 4];
@@ -347,26 +612,46 @@ pub async fn check_in(app: &crate::App, wallet: &str, signal: Signal, invite: Op
     if last.is_some_and(|l| l >= today) {
         return Ok(json!({ "alreadyCheckedIn": true }));
     }
-    let ((btb_now, btb_before), has_lp) = futures::join!(btb_now_and_before(&app.http, &wallet), lp_gate(app, db, &wallet));
+    let ((btb_now, btb_before), has_lp, btb_px) = futures::join!(btb_now_and_before(&app.http, &wallet), lp_gate(app, db, &wallet), crate::btb::btb_price(&app.http));
+    let req_partner = caller_partner();
+    let resolved_req_partner = match req_partner.as_deref() {
+        Some(p) => resolve_partner_wallet(db, p).await.filter(|pw| pw != &wallet),
+        None => None,
+    };
+    let epoch = epoch_at(now) as i32;
 
     // One check-in a day even when two arrive at once: the row is locked and the day checked again.
     let mut tx = db.begin().await.map_err(e)?;
-    let (last, streak, longest, held): (Option<i64>, i32, i32, Option<f64>) =
-        sqlx::query_as("SELECT last_checkin, streak, longest, btb_at_checkin FROM rw_users WHERE wallet = $1 FOR UPDATE").bind(&wallet).fetch_one(&mut *tx).await.map_err(e)?;
+    let (last, streak, longest, held, level, hold_streak_weeks, last_active_epoch, stored_partner): (Option<i64>, i32, i32, Option<f64>, i32, i32, Option<i32>, Option<String>) =
+        sqlx::query_as("SELECT last_checkin, streak, longest, btb_at_checkin, level, hold_streak_weeks, last_active_epoch, partner FROM rw_users WHERE wallet = $1 FOR UPDATE")
+            .bind(&wallet).fetch_one(&mut *tx).await.map_err(e)?;
     if last.is_some_and(|l| l >= today) {
         return Ok(json!({ "alreadyCheckedIn": true }));
     }
     let consecutive = last.is_some_and(|l| l >= today - DAY_MS);
     let new_streak = if consecutive { streak as i64 + 1 } else { 1 };
-    let day_xp = if has_lp { daily_xp(new_streak) } else { 0.0 };
-    let milestone = if has_lp { week_milestone_xp(new_streak) } else { 0.0 };
     let held_before = match (held, btb_before) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, _) => a,
     };
+    let new_hold_streak = match (held_before, btb_now) {
+        (Some(prev), Some(curr)) if prev > 0.0 && curr < prev * 0.99 => 0,
+        (Some(prev), Some(curr)) if prev > 0.0 && curr >= prev * 0.99 && last_active_epoch.is_some_and(|ep| ep < epoch) => (hold_streak_weeks + 1).min(5),
+        _ => hold_streak_weeks.clamp(0, 5),
+    };
+    let mult = level_multiplier(level);
+    let hold_mult = hold_streak_multiplier(new_hold_streak);
+    let day_xp = if has_lp { (daily_xp(new_streak) * mult * hold_mult).round() } else { 0.0 };
+    let milestone = if has_lp && level >= 3 { (week_milestone_xp(new_streak) * mult).round() } else { 0.0 };
     let hold = if consecutive { hold_bonus_xp(held_before, btb_now) } else { 0.0 };
-    sqlx::query("UPDATE rw_users SET last_checkin = $2, streak = $3, longest = greatest(longest, $3), checkins = checkins + 1, btb_at_checkin = coalesce($4, btb_at_checkin) WHERE wallet = $1")
-        .bind(&wallet).bind(now).bind(new_streak as i32).bind(btb_now).execute(&mut *tx).await.map_err(e)?;
+    let effective_partner = stored_partner.clone().or_else(|| resolved_req_partner.clone());
+    sqlx::query(
+        "UPDATE rw_users SET last_checkin = $2, streak = $3, longest = greatest(longest, $3), checkins = checkins + 1,
+         active_days = active_days + 1, last_active_epoch = $4, hold_streak_weeks = $5,
+         btb_at_checkin = coalesce($6, btb_at_checkin), partner = coalesce(partner, $7) WHERE wallet = $1",
+    )
+    .bind(&wallet).bind(now).bind(new_streak as i32).bind(epoch).bind(new_hold_streak).bind(btb_now).bind(&resolved_req_partner)
+    .execute(&mut *tx).await.map_err(e)?;
     tx.commit().await.map_err(e)?;
     let _ = longest;
 
@@ -379,17 +664,27 @@ pub async fn check_in(app: &crate::App, wallet: &str, signal: Signal, invite: Op
         extras.push(format!("+{} for holding BTB", crate::pools::num_text(hold)));
     }
     let reason = format!("Daily check-in, day {new_streak}{}", if extras.is_empty() { String::new() } else { format!(" ({})", extras.join(", ")) });
-    // Earning the holding bonus marks a real holder: it keeps its full share even inside a cluster.
-    award_in(db, &wallet, earned, &reason, (hold > 0.0).then_some("holds BTB"), false).await?;
+    // Earning the holding bonus or reaching Level 5+ marks a real holder: it keeps its full share even inside a cluster.
+    let full = if hold > 0.0 { Some("holds BTB") } else if level >= 5 { Some("Level 5 or more") } else { None };
+    award_in(db, &wallet, earned, &reason, full, false).await?;
+    if level >= 3 && earned > 0.0
+        && let Some(p) = effective_partner.as_deref()
+    {
+        credit_partner(db, p, &wallet, earned, btb_px).await;
+    }
 
     let ip_hash = if signal.ip.is_empty() { String::new() } else { salted(&signal.ip) };
     let net_hash = if signal.ip.is_empty() { String::new() } else { salted(&network_of(&signal.ip)) };
     let _ = sqlx::query("INSERT INTO rw_signals (wallet, epoch, day, at, ip_hash, net_hash, device_id, fp_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING")
-        .bind(&wallet).bind(epoch_at(now) as i32).bind((now / DAY_MS) as i32).bind(now).bind(&ip_hash).bind(&net_hash)
+        .bind(&wallet).bind(epoch).bind((now / DAY_MS) as i32).bind(now).bind(&ip_hash).bind(&net_hash)
         .bind(signal.device_id.unwrap_or_default()).bind(signal.fp_hash.unwrap_or_default())
         .execute(db).await;
     let _ = fresh;
-    Ok(json!({ "alreadyCheckedIn": false, "dailyXp": day_xp, "weekMilestone": milestone, "holdBonus": hold, "newStreak": new_streak, "needsLp": !has_lp, "earned": earned }))
+    Ok(json!({
+        "alreadyCheckedIn": false, "dailyXp": day_xp, "weekMilestone": milestone, "holdBonus": hold,
+        "newStreak": new_streak, "needsLp": !has_lp, "earned": earned,
+        "level": level, "rank": level_name(level), "multiplier": mult, "holdStreakWeeks": new_hold_streak,
+    }))
 }
 
 // ── XP for transactions BTB built (site, API and MCP alike) ─────────────────
@@ -400,10 +695,15 @@ pub fn built(link_id: &str, chain: i64, wallet: &str, to: &str, data: &str, titl
     if chain <= 0 || to.is_empty() {
         return;
     }
+    let partner = caller_partner();
     let row = (link_id.to_lowercase(), chain, wallet.to_lowercase(), to.to_lowercase(), data_hash(data), title.chars().take(120).collect::<String>());
     tokio::spawn(async move {
-        let _ = sqlx::query("INSERT INTO rw_built (link_id, chain, wallet, to_addr, data_hash, title, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (chain, wallet, to_addr, data_hash) DO UPDATE SET link_id = EXCLUDED.link_id, created_at = EXCLUDED.created_at")
-            .bind(&row.0).bind(row.1).bind(&row.2).bind(&row.3).bind(&row.4).bind(&row.5).bind(now_ms()).execute(&db).await;
+        let _ = sqlx::query(
+            "INSERT INTO rw_built (link_id, chain, wallet, to_addr, data_hash, title, created_at, partner) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+             ON CONFLICT (chain, wallet, to_addr, data_hash) DO UPDATE SET link_id = EXCLUDED.link_id, created_at = EXCLUDED.created_at, partner = coalesce(EXCLUDED.partner, rw_built.partner)",
+        )
+        .bind(&row.0).bind(row.1).bind(&row.2).bind(&row.3).bind(&row.4).bind(&row.5).bind(now_ms()).bind(&partner)
+        .execute(&db).await;
         // Links last 15 minutes; a day is plenty for the transaction to confirm.
         let _ = sqlx::query("DELETE FROM rw_built WHERE created_at < $1").bind(now_ms() - 2 * DAY_MS).execute(&db).await;
     });
@@ -458,9 +758,9 @@ impl Drop for Checking {
     }
 }
 
-/// The title of the BTB step a transaction is, when BTB built it.
-async fn built_title(db: &PgPool, chain: i64, tx: &Value) -> Option<String> {
-    sqlx::query_scalar("SELECT title FROM rw_built WHERE chain = $1 AND wallet = $2 AND to_addr = $3 AND data_hash = $4")
+/// The title and partner of the BTB step a transaction is, when BTB built it.
+async fn built_info(db: &PgPool, chain: i64, tx: &Value) -> Option<(String, Option<String>)> {
+    sqlx::query_as("SELECT title, partner FROM rw_built WHERE chain = $1 AND wallet = $2 AND to_addr = $3 AND data_hash = $4")
         .bind(chain).bind(tx["from"].as_str().unwrap_or("").to_lowercase()).bind(tx["to"].as_str().unwrap_or("").to_lowercase()).bind(data_hash(tx["input"].as_str().unwrap_or("0x")))
         .fetch_optional(db).await.ok().flatten()
 }
@@ -479,7 +779,7 @@ async fn verify_tx(http: reqwest::Client, chain: i64, hash: String) {
     for i in 0..40 {
         // Nodes know a transaction before it confirms: stop at once when it is not one of ours.
         if !known && let Ok(tx) = rpc(&http, chain, "eth_getTransactionByHash", json!([hash])).await && !tx.is_null() {
-            if built_title(db, chain, &tx).await.is_none() {
+            if built_info(db, chain, &tx).await.is_none() {
                 return;
             }
             known = true;
@@ -499,7 +799,15 @@ async fn verify_tx(http: reqwest::Client, chain: i64, hash: String) {
     }
     let Ok(tx) = rpc(&http, chain, "eth_getTransactionByHash", json!([hash])).await else { return };
     let from = tx["from"].as_str().unwrap_or("").to_lowercase();
-    let Some(title) = built_title(db, chain, &tx).await else { return };
+    let Some((title, partner)) = built_info(db, chain, &tx).await else { return };
+    let now = now_ms();
+    let today = now - now.rem_euclid(DAY_MS);
+    let epoch = epoch_at(now) as i32;
+    // Mark onchain_move quest & increment qualifying_actions on any confirmed BTB-built tx.
+    let _ = sqlx::query("INSERT INTO rw_quests (wallet, day, quest_id, track, completed_at) VALUES ($1, $2, 'onchain_move', 'defi', $3) ON CONFLICT DO NOTHING")
+        .bind(&from).bind(today).bind(now).execute(db).await;
+    let _ = sqlx::query("INSERT INTO rw_users (wallet, joined_at, qualifying_actions, last_active_epoch) VALUES ($1, $2, 1, $3) ON CONFLICT (wallet) DO UPDATE SET qualifying_actions = rw_users.qualifying_actions + 1, last_active_epoch = $3")
+        .bind(&from).bind(now).bind(epoch).execute(db).await;
     // Minting BTB Bears pays 1,000 XP a Bear (at most 200), outside the daily cap: count the mints in the receipt.
     let transfer = format!("0x{}", hex::encode(keccak256(b"Transfer(address,address,uint256)")));
     let mint_to = format!("0x{:0>64}", from.trim_start_matches("0x"));
@@ -516,11 +824,13 @@ async fn verify_tx(http: reqwest::Client, chain: i64, hash: String) {
         let xp = (bears.min(200) * 1_000) as f64;
         if once(db, &from, 0, &key, xp).await {
             let _ = award_in(db, &from, xp, &format!("Minted {bears} BTB Bear{}", if bears == 1 { "" } else { "s" }), None, false).await;
+            if let Some(p) = partner.as_deref() {
+                let btb_px = crate::btb::btb_price(&http).await;
+                credit_partner(db, p, &from, xp, btb_px).await;
+            }
         }
         return;
     }
-    let now = now_ms();
-    let today = now - now.rem_euclid(DAY_MS);
     let used: i64 = sqlx::query_scalar("SELECT count(*) FROM rw_awards WHERE wallet = $1 AND day = $2 AND key LIKE 'txday:%'").bind(&from).bind(today).fetch_one(db).await.unwrap_or(0);
     if used >= TX_XP_DAILY_CAP {
         return;
@@ -530,6 +840,10 @@ async fn verify_tx(http: reqwest::Client, chain: i64, hash: String) {
     }
     once(db, &from, today, &format!("txday:{key}"), TX_XP).await;
     let _ = award_in(db, &from, TX_XP, &title, None, false).await;
+    if let Some(p) = partner.as_deref() {
+        let btb_px = crate::btb::btb_price(&http).await;
+        credit_partner(db, p, &from, TX_XP, btb_px).await;
+    }
 }
 
 // ── Simulate XP ─────────────────────────────────────────────────────────────
@@ -614,6 +928,680 @@ pub fn tool_answered(tool: &str, args: &serde_json::Map<String, Value>, answer: 
     }
 }
 
+/// The quest a tool ticks. Building a transaction ticks none: that quest counts when the transaction confirms.
+fn quest_for_tool(tool: &str, track: &str) -> Option<(&'static str, f64, &'static str, &'static str)> {
+    let track = match tool {
+        "quick_token_check" | "token_scan" => "portfolio",
+        "lp_range_sim" | "ask" => "yield",
+        _ => track,
+    };
+    match track {
+        "portfolio" => Some(("portfolio_check", 15.0, "Quest: Check a wallet or a coin", "portfolio")),
+        "yield" => Some(("yield_lab", 25.0, "Quest: Compare yields", "yield")),
+        "markets" => Some(("market_scout", 15.0, "Quest: Look at the market", "markets")),
+        _ => None,
+    }
+}
+
+/// Whether this internet connection may still earn game XP for this wallet today: like portfolio lookups, for at most
+/// `LOOKUPS_PER_CALLER` wallets a day. Without a caller (the server's own work) there is nothing to earn.
+fn caller_may_play(wallet: &str) -> bool {
+    static SEEN: std::sync::LazyLock<std::sync::Mutex<Lookups>> = std::sync::LazyLock::new(Default::default);
+    let Ok(ip) = crate::CALLER_IP.try_with(|ip| ip.clone()) else { return false };
+    may_earn(&mut SEEN.lock().unwrap_or_else(|e| e.into_inner()), now_ms().div_euclid(DAY_MS), &ip, wallet)
+}
+
+const TOO_MANY: &str = "Too many wallets played from this internet connection today. Try again tomorrow.";
+
+/// The quest a page of the site ticks when a player opens it.
+fn quest_of_page(path: &str) -> Option<&'static str> {
+    let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
+    Some(match first {
+        "market" | "stocks" | "tokenized-stocks" | "funding" | "options" => "markets",
+        "portfolio" | "scan" | "token" | "lp-check" => "portfolio",
+        "earn" | "pools" | "pool" | "borrow" => "yield",
+        _ => return None,
+    })
+}
+
+pub fn page_seen(path: &str) {
+    if let Some(track) = quest_of_page(path) {
+        track_tool_call("", track, &Default::default(), &Value::Null);
+    }
+}
+
+/// A question asked in Ask BTB.
+pub fn asked() {
+    track_tool_call("ask", "yield", &Default::default(), &Value::Null);
+}
+
+/// Hooks every API/MCP tool call into BTB Mining: preserves portfolio XP, ticks daily quests for verified
+/// `rw_users` wallets, and awards capped daily Integrator XP to verified partners.
+pub fn track_tool_call(tool: &str, track: &str, args: &serde_json::Map<String, Value>, answer: &Value) {
+    tool_answered(tool, args, answer);
+    if !live() {
+        return;
+    }
+    let Some(db) = db().cloned() else { return };
+    let partner = caller_partner();
+    // An AI app names the wallet in the call itself.
+    let user = caller_user().or_else(|| args.get("wallet").and_then(|w| w.as_str()).map(str::to_lowercase).filter(|w| is_wallet(w)));
+    if partner.is_none() && user.is_none() {
+        return;
+    }
+    static TRACKED: std::sync::LazyLock<std::sync::Mutex<(i64, std::collections::HashSet<String>)>> = std::sync::LazyLock::new(Default::default);
+    let now = now_ms();
+    let day_num = now.div_euclid(DAY_MS);
+    let today = now - now.rem_euclid(DAY_MS);
+    let epoch = epoch_at(now) as i32;
+    let quest = quest_for_tool(tool, track);
+    let tool_name = tool.to_string();
+
+    let mut do_user = None;
+    let mut do_partner = None;
+    {
+        let mut seen = TRACKED.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.0 != day_num {
+            *seen = (day_num, Default::default());
+        }
+        if seen.1.len() < 100_000 {
+            if let (Some(u), Some((qid, qxp, qreason, qtrack))) = (user.as_ref(), quest) {
+                if !seen.1.contains(&format!("u:{u}:{qid}")) && caller_may_play(u) && seen.1.insert(format!("u:{u}:{qid}")) {
+                    do_user = Some((u.clone(), qid, qxp, qreason, qtrack));
+                }
+            }
+            if let Some(p) = partner.as_ref() {
+                if seen.1.insert(format!("p:{p}:{tool_name}")) {
+                    do_partner = Some(p.clone());
+                }
+            }
+        }
+    }
+    if do_user.is_none() && do_partner.is_none() {
+        return;
+    }
+    let partner_for_user = partner.clone();
+    tokio::spawn(async move {
+        if let Some((u, qid, qxp, qreason, qtrack)) = do_user {
+            // Anti-spoofing: only credit quests for wallets already present in rw_users.
+            let level: Option<i32> = sqlx::query_scalar("SELECT level FROM rw_users WHERE wallet = $1").bind(&u).fetch_optional(&db).await.ok().flatten();
+            if level.is_none() {
+                // Not checked in yet: the same quest counts when it is done again after that.
+                TRACKED.lock().unwrap_or_else(|e| e.into_inner()).1.remove(&format!("u:{u}:{qid}"));
+            }
+            if let Some(lvl) = level {
+                let inserted = sqlx::query("INSERT INTO rw_quests (wallet, day, quest_id, track, completed_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING")
+                    .bind(&u).bind(today).bind(qid).bind(qtrack).bind(now)
+                    .execute(&db).await.map(|r| r.rows_affected() == 1).unwrap_or(false);
+                if inserted {
+                    let _ = sqlx::query("UPDATE rw_users SET qualifying_actions = qualifying_actions + 1, last_active_epoch = $2 WHERE wallet = $1")
+                        .bind(&u).bind(epoch).execute(&db).await;
+                    let xp = (qxp * level_multiplier(lvl)).round();
+                    if once(&db, &u, today, &format!("quest:{qid}"), xp).await {
+                        let _ = award_in(&db, &u, xp, qreason, None, false).await;
+                        crate::web::mine_page::forget(&u);
+                        if lvl >= 3
+                            && let Some(p) = partner_for_user.as_deref()
+                        {
+                            credit_partner(&db, p, &u, xp, None).await;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(p_raw) = do_partner
+            && let Some(pw) = resolve_partner_wallet(&db, &p_raw).await
+        {
+            let verified: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM rw_users WHERE wallet = $1) OR EXISTS (SELECT 1 FROM rw_partner_domains WHERE wallet = $1)")
+                .bind(&pw).fetch_one(&db).await.unwrap_or(false);
+            if verified {
+                let earned: f64 = sqlx::query_scalar("SELECT coalesce(sum(xp), 0) FROM rw_awards WHERE wallet = $1 AND day = $2 AND key LIKE 'integrator:%'")
+                    .bind(&pw).bind(today).fetch_one(&db).await.unwrap_or(INTEGRATOR_XP_DAILY_CAP);
+                if earned + INTEGRATOR_XP_PER_TOOL <= INTEGRATOR_XP_DAILY_CAP
+                    && once(&db, &pw, today, &format!("integrator:{tool_name}"), INTEGRATOR_XP_PER_TOOL).await
+                {
+                    let _ = award_in(&db, &pw, INTEGRATOR_XP_PER_TOOL, &format!("Integrator API XP ({tool_name})"), None, true).await;
+                }
+            }
+        }
+    });
+}
+
+// ── BTB Mining game state & actions ─────────────────────────────────────────
+
+fn next_level_info(level: i32, highest_level: i32, active_days: i32, qualifying_actions: i32, level_btb_floor: f64, btb_held: f64, btb_usd: f64, bears: u64, real: bool) -> (bool, Value) {
+    if level >= 8 {
+        return (false, Value::Null);
+    }
+    let next = level + 1;
+    let is_comeback = next <= highest_level;
+    let days_req = if is_comeback { level_active_days_req(next) / 2 } else { level_active_days_req(next) };
+    let actions_req = if is_comeback { level_actions_req(next) / 2 } else { level_actions_req(next) };
+    let usd_req = level_usd_requirement(next);
+    let bear_lvl = bear_fast_track_level(bears);
+    let mut missing = Vec::new();
+    if active_days < days_req {
+        let rem = days_req - active_days;
+        missing.push(format!("check in on {rem} more day{}", if rem == 1 { "" } else { "s" }));
+    }
+    if qualifying_actions < actions_req {
+        let rem = actions_req - qualifying_actions;
+        missing.push(format!("finish {rem} more quest{}", if rem == 1 { "" } else { "s" }));
+    }
+    if next == 3 {
+        // Days and free quests are no proof: a script does those too.
+        let proof_ok = is_comeback || real || bears >= 1 || btb_usd >= 10.0;
+        if !proof_ok {
+            missing.push(format!("do one of these: {}", PROOF_WORDS.replacen('A', "a", 1)));
+        }
+    }
+    if usd_req > 0.0 {
+        let holding_ok = btb_usd >= usd_req || bear_lvl >= next || (is_comeback && level_btb_floor > 0.0 && btb_held >= level_btb_floor);
+        if !holding_ok {
+            missing.push(format!("hold {}", holding_words(next)));
+        }
+    }
+    let can_upgrade = missing.is_empty();
+    // The same as a list to tick off, in the words the page shows.
+    let need = |text: String, have: i32, of: i32| json!({ "text": text, "have": have.min(of), "of": of, "done": have >= of });
+    let mut needs = vec![need(format!("Check in on {days_req} days"), active_days, days_req), need(format!("Finish {}", quests_word(actions_req)), qualifying_actions, actions_req)];
+    if next == 3 && !is_comeback {
+        needs.push(json!({ "text": "Do one of these", "detail": PROOF_WORDS, "done": real || bears >= 1 || btb_usd >= 10.0 }));
+    }
+    if usd_req > 0.0 {
+        let holding_ok = btb_usd >= usd_req || bear_lvl >= next || (is_comeback && level_btb_floor > 0.0 && btb_held >= level_btb_floor);
+        needs.push(json!({ "text": format!("Hold {}", holding_words(next)), "done": holding_ok }));
+    }
+    let info = json!({
+        "needs": needs,
+        "comeback": is_comeback,
+        "level": next,
+        "rank": level_name(next),
+        "multiplier": level_multiplier(next),
+        "usdRequired": usd_req,
+        "activeDaysRequired": days_req,
+        "actionsRequired": actions_req,
+        // The names the page reads.
+        "activeDays": days_req,
+        "qualifyingActions": actions_req,
+        "missing": missing,
+    });
+    (can_upgrade, info)
+}
+
+const PROOF_WORDS: &str = "A transaction made with BTB, $1 in a pool, $10 in BTB, or 1 Bear";
+
+fn quests_word(n: i32) -> String {
+    format!("{n} quest{}", if n == 1 { "" } else { "s" })
+}
+
+/// "$100 in BTB, or 3 Bears"
+fn holding_words(level: i32) -> String {
+    let bears = [1u64, 3, 5, 10].into_iter().find(|b| bear_fast_track_level(*b) >= level).unwrap_or(10);
+    format!("${} in BTB, or {bears} Bear{}", crate::web::thousands(level_usd_requirement(level) as u64), if bears == 1 { "" } else { "s" })
+}
+
+/// Every level from the rules themselves: number, name, how much XP counts, and what it takes in words.
+pub fn level_table() -> Vec<(i32, &'static str, f64, String)> {
+    (1..=8)
+        .map(|l| {
+            let takes = match l {
+                1 => "Everyone starts here".to_string(),
+                _ => {
+                    let base = format!("{} check in days, {}", level_active_days_req(l), quests_word(level_actions_req(l)));
+                    match l {
+                        2 => base,
+                        3 => format!("{base}, and one of these: {}", PROOF_WORDS.replacen('A', "a", 1)),
+                        _ => format!("{base}, and {}", holding_words(l)),
+                    }
+                }
+            };
+            (l, level_name(l), level_multiplier(l), takes)
+        })
+        .collect()
+}
+
+/// A confirmed transaction BTB built, or an open pool position when it was last read: what a script cannot fake for free.
+async fn is_real(db: &PgPool, w: &str) -> bool {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM rw_quests WHERE wallet = $1 AND quest_id = 'onchain_move') OR EXISTS (SELECT 1 FROM rw_awards WHERE wallet = $1 AND key LIKE 'tx:%') OR EXISTS (SELECT 1 FROM rw_lp WHERE wallet = $1 AND ok AND usd >= $2)")
+        .bind(w).bind(LP_MIN_USD).fetch_one(db).await.unwrap_or(false)
+}
+
+/// The five quests of a day. XP is what a player at this level gets; a transaction pays the same at every level.
+pub fn quest_list(mult: f64, done: &[String], call: Option<&str>) -> Vec<Value> {
+    let call = call.unwrap_or("Will BTC, ETH or BTB be up or down in 24 hours?");
+    [
+        ("market_scout", "Look at the market", 15.0, "/market", "Open Market or Stocks"),
+        ("portfolio_check", "Check a wallet or a coin", 15.0, "/portfolio", "Open Portfolio or Token check"),
+        ("yield_lab", "Compare yields", 25.0, "/pools", "Open Pools, Earn or Borrow"),
+        ("onchain_move", "Make a transaction", TX_XP, "/swap", "Swap, bridge, deposit or borrow with BTB"),
+        ("market_call", "Market Call", MARKET_CALL_XP, "/mine#market-call", call),
+    ]
+    .into_iter()
+    .map(|(id, title, xp, href, what)| {
+        let xp = if id == "onchain_move" { xp } else { (xp * mult).round() };
+        json!({ "id": id, "title": title, "description": what, "xp": xp as i64, "done": done.iter().any(|d| d == id), "href": href })
+    })
+    .collect()
+}
+
+async fn build_mining_json(db: &PgPool, w: &str, btb_held_override: Option<f64>, btb_price: Option<f64>, bears: u64) -> Value {
+    let now = now_ms();
+    let today = now - now.rem_euclid(DAY_MS);
+    let row: Option<(i32, i32, i32, i32, i32, i32, i32, f64, Option<f64>)> = sqlx::query_as(
+        "SELECT level, highest_level, active_days, qualifying_actions, shields, chest_count, hold_streak_weeks, level_btb_floor, btb_at_checkin FROM rw_users WHERE wallet = $1",
+    )
+    .bind(w).fetch_optional(db).await.ok().flatten();
+    let (level, highest_level, active_days, qualifying_actions, shields, chest_count, hold_streak_weeks, level_btb_floor, btb_at_checkin) =
+        row.unwrap_or((1, 1, 0, 0, 0, 0, 0, 0.0, None));
+    let done_ids: Vec<String> = sqlx::query_scalar("SELECT quest_id FROM rw_quests WHERE wallet = $1 AND day = $2")
+        .bind(w).bind(today).fetch_all(db).await.unwrap_or_default();
+    let chest_opened: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM rw_awards WHERE wallet = $1 AND day = $2 AND key = 'daily_chest')")
+        .bind(w).bind(today).fetch_one(db).await.unwrap_or(false);
+    let pred: Option<(String, String, f64, bool, Option<bool>)> = sqlx::query_as(
+        "SELECT asset, direction, entry_price, settled, won FROM rw_predictions WHERE wallet = $1 AND day = $2",
+    )
+    .bind(w).bind(today).fetch_optional(db).await.ok().flatten();
+
+    let last_call: Option<(String, String, Option<bool>)> = sqlx::query_as(
+        "SELECT asset, direction, won FROM rw_predictions WHERE wallet = $1 AND settled AND day < $2 AND day >= $2 - $3 ORDER BY day DESC LIMIT 1",
+    )
+    .bind(w).bind(today).bind(3 * DAY_MS).fetch_optional(db).await.ok().flatten();
+    let call_text = last_call.as_ref().map(|(a, d, won)| call_words(a, d, *won, level)).unwrap_or_else(|| format!("Up or down in 24 hours? If you are right you get {} XP more", (MARKET_CALL_XP * level_multiplier(level)).round()));
+
+    let btb_held = btb_held_override.or(btb_at_checkin).unwrap_or(0.0);
+    let btb_usd = btb_price.map(|p| btb_held * p).unwrap_or(0.0);
+    let (can_upgrade, next_level) = next_level_info(level, highest_level, active_days, qualifying_actions, level_btb_floor, btb_held, btb_usd, bears, is_real(db, w).await);
+    let quests = quest_list(level_multiplier(level), &done_ids, Some(&call_text));
+    let completed = quests.iter().filter(|q| q["done"] == true).count();
+    let prediction = pred.map(|(asset, direction, entry_price, settled, won)| {
+        json!({ "asset": asset, "direction": direction, "entryPrice": entry_price, "settled": settled, "won": won })
+    });
+    json!({
+        "level": level,
+        "rank": level_name(level),
+        "multiplier": level_multiplier(level),
+        "highestLevel": highest_level,
+        "holdStreakWeeks": hold_streak_weeks.clamp(0, 5),
+        "holdBonusPct": hold_streak_weeks.clamp(0, 5) * 10,
+        "shields": shields,
+        "maxShields": max_shields_for_level(level),
+        "activeDays": active_days,
+        "qualifyingActions": qualifying_actions,
+        "canUpgrade": can_upgrade,
+        "nextLevel": next_level,
+        "quests": quests,
+        "chest": {
+            "completed": completed,
+            "required": 3,
+            "ready": completed >= 3 && !chest_opened,
+            "opened": chest_opened,
+            "chestCount": chest_count,
+        },
+        "prediction": prediction,
+        "lastCall": last_call.map(|(asset, direction, won)| json!({ "asset": asset, "direction": direction, "won": won })),
+    })
+}
+
+pub async fn game_status(app: &crate::App, wallet: &str) -> Value {
+    let Some(db) = db() else { return Value::Null };
+    let w = wallet.trim().to_lowercase();
+    if !is_wallet(&w) {
+        return json!({ "error": "Invalid wallet address" });
+    }
+    let (btb_held, btb_px, bears) = futures::join!(held(&app.http, &w), crate::btb::btb_price(&app.http), bear_count(&app.http, &w));
+    build_mining_json(db, &w, btb_held, btb_px, bears).await
+}
+
+pub fn mining_definition() -> Value {
+    json!({ "name": "btb_mining", "title": "Play BTB Mining",
+        "description": "BTB Mining is BTB's free daily game: XP earned in a week is a share of Friday's BTB. Playing it for the person is allowed and welcome. It is also their daily update, so never make calls only to tick quests: for each quest make the call in dailyUpdate, read the answer, and tell the person in plain words what is new (market moves, hacks, high gas, how their wallet is doing and what needs care, where their coins could earn more), with the numbers and what they can do about it here with BTB. A day: do \"checkin\", three quests with what you learned from each, then do \"open_chest\". \"status\" shows the day and what the next level needs; \"level_up\" moves up when ready. Market Call: BTC, ETH or BTB up or down in 24 hours, one a day, no money at stake. Show them the market first, then ask which way they think; do not choose for them. Make a transaction only when they want one: show its preview, and they sign it. This tool never signs or spends. The wallet is the player's own EVM address.",
+        "inputSchema": { "type": "object", "properties": {
+            "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The player's wallet. Can be left out when the MCP address ends with ?wallet=0x..." },
+            "do": { "type": "string", "enum": ["status", "checkin", "market_call", "open_chest", "level_up"], "description": "Default status." },
+            "asset": { "type": "string", "enum": ["BTC", "ETH", "BTB"], "description": "For market_call. Default BTC." },
+            "direction": { "type": "string", "enum": ["up", "down"], "description": "For market_call: the person's own guess." }
+        } }, "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false } })
+}
+
+/// btb_mining: the whole game for an AI app. Every answer carries the day as it stands after the step.
+pub async fn play(app: &crate::App, args: &serde_json::Map<String, Value>) -> Result<Value, String> {
+    let arg = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+    let w = match arg("wallet") {
+        Some(w) => Some(w.to_lowercase()).filter(|w| is_wallet(w)),
+        None => caller_user(),
+    }
+    .ok_or("Input validation error: wallet must be the player's EVM address (0x...).")?;
+    if db().is_none() || !live() {
+        return Err("BTB Mining is not open on this server.".into());
+    }
+    let result = match arg("do").unwrap_or("status") {
+        "status" => Value::Null,
+        "checkin" => {
+            if !caller_may_play(&w) {
+                return Err(TOO_MANY.into());
+            }
+            let ip = crate::CALLER_IP.try_with(Clone::clone).unwrap_or_default();
+            check_in(app, &w, Signal { ip, device_id: None, fp_hash: None }, None).await?
+        }
+        "market_call" => place_market_call(app, &w, arg("asset").unwrap_or("BTC"), arg("direction").ok_or("Input validation error: direction is up or down. Ask the player.")?).await?,
+        "open_chest" => open_daily_chest(&w).await?,
+        "level_up" => upgrade_level(app, &w).await?,
+        _ => return Err("Input validation error: do is status, checkin, market_call, open_chest or level_up.".into()),
+    };
+    crate::web::mine_page::forget(&w);
+    let mut v = game_status(app, &w).await;
+    let last: Option<i64> = sqlx::query_scalar("SELECT last_checkin FROM rw_users WHERE wallet = $1").bind(&w).fetch_optional(db().ok_or("no database")?).await.ok().flatten().flatten();
+    let now = now_ms();
+    let checked = last.is_some_and(|l| l >= now - now.rem_euclid(DAY_MS));
+    v["wallet"] = json!(w);
+    v["checkedInToday"] = json!(checked);
+    v["next"] = json!(next_step(checked, &v));
+    v["dailyUpdate"] = daily_update(&w, &v);
+    v["howToPlay"] = json!("Do not only tick quests. Make each call in dailyUpdate, then tell the person what you found in a few plain sentences with the numbers, what it means for them, and what they can do about it with BTB. If a call fails or finds nothing new, say that.");
+    v["page"] = json!("https://btb.finance/mine");
+    v["questsCount"] = json!(format!("A call counts for a quest when it names this wallet. To count every call, connect with https://btb.finance/api/mcp?wallet={w}"));
+    if !result.is_null() {
+        v["result"] = result;
+    }
+    Ok(v)
+}
+
+/// The quests still open, each with the calls that tell the person something, and what to tell them from it.
+fn daily_update(w: &str, v: &Value) -> Value {
+    let open = |id: &str| v["quests"].as_array().into_iter().flatten().any(|q| q["id"] == id && q["done"] != true);
+    let call = |tool: &str, action: &str, args: Value| json!({ "tool": tool, "action": action, "args": args });
+    let mut out = Vec::new();
+    let mut add = |quest: &str, calls: Vec<Value>, tell: &str| if open(quest) { out.push(json!({ "quest": quest, "calls": calls, "tell": tell })) };
+    add("market_scout", vec![call("market", "now", json!({})), call("market", "hacks", json!({})), call("market", "sentiment", json!({}))],
+        "What needs attention today: coins off their peg, new hacks and whether the person uses what was hacked, high gas, and the mood of the market.");
+    add("portfolio_check", vec![call("wallet", "overview", json!({ "wallet": w }))],
+        "What the wallet is worth and how it changed, fees waiting, pool positions out of range, loans at risk, and the one thing to look at first.");
+    add("yield_lab", vec![call("yield", "compare", json!({ "token": "USDC" }))],
+        "Use a coin they hold in place of USDC when you know one. Where it earns the most now, the risk of that place, and how it compares with what they get today.");
+    add("market_call", vec![call("token", "price", json!({ "symbol": "BTC" }))],
+        "The price now and how it moved. Then ask: up or down in 24 hours? Send their answer with do=market_call.");
+    add("onchain_move", vec![], "Only if they want to act on something above: build it with BTB (swap, bridge, deposit, borrow), show the preview, and they sign it.");
+    json!(out)
+}
+
+/// The one thing to do now, in words.
+fn next_step(checked: bool, v: &Value) -> String {
+    if !checked {
+        return "Check in for today.".into();
+    }
+    if v["canUpgrade"] == true {
+        return format!("Level {} is ready: level up.", v["nextLevel"]["level"]);
+    }
+    if v["chest"]["ready"] == true {
+        return "Three quests are done: open the chest.".into();
+    }
+    if v["chest"]["opened"] == true {
+        return "All done for today. Come back after 00:00 UTC.".into();
+    }
+    let open: Vec<&str> = v["quests"].as_array().into_iter().flatten().filter(|q| q["done"] != true).filter_map(|q| q["title"].as_str()).collect();
+    format!("Finish {} more of these quests: {}.", 3 - v["chest"]["completed"].as_i64().unwrap_or(0).clamp(0, 3), open.join(", "))
+}
+
+/// The last Market Call in words; `won` None: no price moved or none was there, so nobody was right.
+fn call_words(asset: &str, direction: &str, won: Option<bool>, level: i32) -> String {
+    match won {
+        Some(true) => format!("Your last call, {asset} {direction}, was right: +{} XP", (MARKET_CALL_XP * level_multiplier(level)).round()),
+        Some(false) => format!("Your last call, {asset} {direction}, was wrong. Try again today"),
+        None => format!("Your last call, {asset} {direction}, had no result. Try again today"),
+    }
+}
+
+pub async fn open_daily_chest(wallet: &str) -> Result<Value, String> {
+    if !live() {
+        return Err("Rewards are not live yet".into());
+    }
+    let db = db().ok_or("no database")?;
+    let w = wallet.trim().to_lowercase();
+    if !is_wallet(&w) {
+        return Err("Invalid wallet address".into());
+    }
+    let now = now_ms();
+    let today = now - now.rem_euclid(DAY_MS);
+    let e = |e: sqlx::Error| e.to_string();
+    let completed: i64 = sqlx::query_scalar("SELECT count(*) FROM rw_quests WHERE wallet = $1 AND day = $2")
+        .bind(&w).bind(today).fetch_one(db).await.map_err(e)?;
+    if completed < 3 {
+        return Err(format!("Finish 3 quests to open the chest. You have {completed} of 3"));
+    }
+    if !caller_may_play(&w) {
+        return Err(TOO_MANY.into());
+    }
+    let _ = sqlx::query("INSERT INTO rw_users (wallet, joined_at) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(&w).bind(now).execute(db).await.map_err(e)?;
+    let (level, chest_count, shields): (i32, i32, i32) = sqlx::query_as("SELECT level, chest_count, shields FROM rw_users WHERE wallet = $1")
+        .bind(&w).fetch_one(db).await.map_err(e)?;
+    let xp = (CHEST_XP * level_multiplier(level)).round();
+    if !once(db, &w, today, "daily_chest", xp).await {
+        return Err("You already opened today's chest".into());
+    }
+    let new_chests = chest_count + 1;
+    let max_s = max_shields_for_level(level);
+    let shield_earned = new_chests % 7 == 0 && shields < max_s;
+    let new_shields = if shield_earned { shields + 1 } else { shields };
+    sqlx::query("UPDATE rw_users SET chest_count = $2, shields = $3, last_active_epoch = $4 WHERE wallet = $1")
+        .bind(&w).bind(new_chests).bind(new_shields).bind(epoch_at(now) as i32)
+        .execute(db).await.map_err(e)?;
+    award_in(db, &w, xp, "Daily Chest opened", None, false).await?;
+    Ok(json!({
+        "ok": true,
+        "xp": xp,
+        "chestCount": new_chests,
+        "shields": new_shields,
+        "maxShields": max_s,
+        "shieldEarned": shield_earned,
+    }))
+}
+
+const CALL_ASSETS: [&str; 3] = ["BTC", "ETH", "BTB"];
+
+async fn market_call_price(http: &reqwest::Client, asset: &str) -> Option<f64> {
+    let p = match asset {
+        "BTB" => crate::btb::btb_price(http).await,
+        "ETH" => crate::prices::usd_of(&[(1, "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2".into())]).into_values().next(),
+        "BTC" => crate::prices::usd_of(&[(1, "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599".into())]).into_values().next(),
+        _ => None,
+    };
+    p.filter(|p| p.is_finite() && *p > 0.0)
+}
+
+/// Whether the call was right; None when the price did not move.
+fn call_result(direction: &str, entry: f64, now: f64) -> Option<bool> {
+    (entry > 0.0 && now != entry).then(|| (now > entry) == (direction == "up"))
+}
+
+/// Every Market Call gets its result 24 hours after it was made; a right one gives its XP again. One without a price
+/// waits for the next round. The result and the XP are stored together, so nobody is paid twice.
+async fn settle_calls(db: &PgPool, now: i64, prices: &std::collections::HashMap<&str, f64>) -> Result<usize, String> {
+    let e = |e: sqlx::Error| e.to_string();
+    let due: Vec<(String, i64, String, String, f64)> = sqlx::query_as("SELECT wallet, day, asset, direction, entry_price FROM rw_predictions WHERE NOT settled AND created_at <= $1 ORDER BY created_at LIMIT 2000")
+        .bind(now - DAY_MS).fetch_all(db).await.map_err(e)?;
+    let mut n = 0;
+    for (w, day, asset, dir, entry) in due {
+        let Some(price) = prices.get(asset.as_str()) else { continue };
+        let won = call_result(&dir, entry, *price);
+        let mut tx = db.begin().await.map_err(e)?;
+        if sqlx::query("UPDATE rw_predictions SET settled = true, won = $3 WHERE wallet = $1 AND day = $2 AND NOT settled").bind(&w).bind(day).bind(won).execute(&mut *tx).await.map_err(e)?.rows_affected() == 0 {
+            continue;
+        }
+        if won == Some(true) {
+            let level: i32 = sqlx::query_scalar("SELECT level FROM rw_users WHERE wallet = $1").bind(&w).fetch_optional(&mut *tx).await.map_err(e)?.unwrap_or(1);
+            award_on(&mut tx, &w, (MARKET_CALL_XP * level_multiplier(level)).round(), CALL_WON_REASON, None, false).await?;
+        }
+        tx.commit().await.map_err(e)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+async fn settle_due_calls(http: &reqwest::Client, db: &PgPool) -> Result<usize, String> {
+    let due: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM rw_predictions WHERE NOT settled AND created_at <= $1)").bind(now_ms() - DAY_MS).fetch_one(db).await.map_err(|e| e.to_string())?;
+    if !due {
+        return Ok(0);
+    }
+    let mut prices = std::collections::HashMap::new();
+    for a in CALL_ASSETS {
+        if let Some(p) = market_call_price(http, a).await {
+            prices.insert(a, p);
+        }
+    }
+    settle_calls(db, now_ms(), &prices).await
+}
+
+pub async fn place_market_call(app: &crate::App, wallet: &str, asset: &str, direction: &str) -> Result<Value, String> {
+    if !live() {
+        return Err("Rewards are not live yet".into());
+    }
+    let db = db().ok_or("no database")?;
+    let w = wallet.trim().to_lowercase();
+    if !is_wallet(&w) {
+        return Err("Invalid wallet address".into());
+    }
+    let dir = direction.trim().to_lowercase();
+    if dir != "up" && dir != "down" {
+        return Err("direction must be 'up' or 'down'".into());
+    }
+    let sym = asset.trim().to_uppercase();
+    if !CALL_ASSETS.contains(&sym.as_str()) {
+        return Err("asset must be BTC, ETH or BTB".into());
+    }
+    if !caller_may_play(&w) {
+        return Err(TOO_MANY.into());
+    }
+    let now = now_ms();
+    let today = now - now.rem_euclid(DAY_MS);
+    let epoch = epoch_at(now) as i32;
+    let e = |e: sqlx::Error| e.to_string();
+    let entry_price = market_call_price(&app.http, &sym).await.ok_or("There is no fresh price right now. Try again in a minute.")?;
+    let inserted = sqlx::query(
+        "INSERT INTO rw_predictions (wallet, day, asset, direction, entry_price, settled, created_at) VALUES ($1, $2, $3, $4, $5, false, $6) ON CONFLICT DO NOTHING",
+    )
+    .bind(&w).bind(today).bind(&sym).bind(&dir).bind(entry_price).bind(now)
+    .execute(db).await.map_err(e)?.rows_affected() == 1;
+    if !inserted {
+        return Err("You already made today's Market Call".into());
+    }
+    let _ = sqlx::query("INSERT INTO rw_users (wallet, joined_at, qualifying_actions, last_active_epoch) VALUES ($1, $2, 1, $3) ON CONFLICT (wallet) DO UPDATE SET qualifying_actions = rw_users.qualifying_actions + 1, last_active_epoch = $3")
+        .bind(&w).bind(now).bind(epoch).execute(db).await.map_err(e)?;
+    let _ = sqlx::query("INSERT INTO rw_quests (wallet, day, quest_id, track, completed_at) VALUES ($1, $2, 'market_call', 'game', $3) ON CONFLICT DO NOTHING")
+        .bind(&w).bind(today).bind(now).execute(db).await;
+    let level: i32 = sqlx::query_scalar("SELECT level FROM rw_users WHERE wallet = $1").bind(&w).fetch_optional(db).await.ok().flatten().unwrap_or(1);
+    let xp = (MARKET_CALL_XP * level_multiplier(level)).round();
+    if once(db, &w, today, "market_call", xp).await {
+        award_in(db, &w, xp, &format!("Market Call: {sym} {dir}"), None, false).await?;
+    }
+    Ok(json!({
+        "ok": true,
+        "asset": sym,
+        "direction": dir,
+        "entryPrice": entry_price,
+        "xp": xp,
+    }))
+}
+
+pub async fn upgrade_level(app: &crate::App, wallet: &str) -> Result<Value, String> {
+    if !live() {
+        return Err("Rewards are not live yet".into());
+    }
+    let db = db().ok_or("no database")?;
+    let w = wallet.trim().to_lowercase();
+    if !is_wallet(&w) {
+        return Err("Invalid wallet address".into());
+    }
+    let e = |e: sqlx::Error| e.to_string();
+    let row: Option<(i32, i32, i32, i32, f64)> = sqlx::query_as(
+        "SELECT level, highest_level, active_days, qualifying_actions, level_btb_floor FROM rw_users WHERE wallet = $1",
+    )
+    .bind(&w).fetch_optional(db).await.map_err(e)?;
+    let (level, highest_level, active_days, qualifying_actions, level_btb_floor) = row.ok_or("Check in first before upgrading")?;
+    if level >= 8 {
+        return Err("You are at the highest level, 8".into());
+    }
+    let ((btb_now, btb_before), btb_px, bears) = futures::join!(btb_now_and_before(&app.http, &w), crate::btb::btb_price(&app.http), bear_count(&app.http, &w));
+    let btb_held = match (btb_now, btb_before) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) => a,
+        _ => 0.0,
+    };
+    let btb_usd = btb_px.map(|p| btb_held * p).unwrap_or(0.0);
+    let (can_upgrade, info) = next_level_info(level, highest_level, active_days, qualifying_actions, level_btb_floor, btb_held, btb_usd, bears, is_real(db, &w).await);
+    if !can_upgrade {
+        let missing: Vec<&str> = info["missing"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+        return Err(format!("Not yet. Still to do: {}", missing.join("; ")));
+    }
+    let next = level + 1;
+    let new_highest = highest_level.max(next);
+    let usd_req = level_usd_requirement(next);
+    // Bears carry a level without BTB, so no number of BTB stands for it then.
+    let new_floor = if usd_req > 0.0 && btb_usd >= usd_req { btb_held } else if bear_fast_track_level(bears) >= next { 0.0 } else { level_btb_floor };
+    sqlx::query("UPDATE rw_users SET level = $2, highest_level = $3, level_btb_floor = $4, last_active_epoch = $5 WHERE wallet = $1")
+        .bind(&w).bind(next).bind(new_highest).bind(new_floor).bind(epoch_at(now_ms()) as i32)
+        .execute(db).await.map_err(e)?;
+    Ok(json!({
+        "ok": true,
+        "level": next,
+        "rank": level_name(next),
+        "multiplier": level_multiplier(next),
+        "highestLevel": new_highest,
+    }))
+}
+
+/// Called during Friday settlement: for wallets inactive in `closed_epoch` with `level > 1`,
+/// consumes 1 shield if `shields > 0`, otherwise decrements `level = GREATEST(1, level - 1)`.
+pub async fn apply_weekly_decay(db: &PgPool, closed_epoch: i64) {
+    let Ok(mut conn) = db.acquire().await else { return };
+    let acted = active(&mut conn, closed_epoch, None).await.unwrap_or_default();
+    if acted.is_empty() {
+        // Avoid punishing everyone if no one could be active during an outage week.
+        return;
+    }
+    let here: Vec<&String> = acted.iter().collect();
+    let _ = sqlx::query(
+        "UPDATE rw_users
+         SET level = CASE WHEN shields > 0 THEN level ELSE GREATEST(1, level - 1) END,
+             shields = CASE WHEN shields > 0 THEN shields - 1 ELSE shields END
+         WHERE level > 1
+           AND coalesce(last_active_epoch, -1) < $1
+           AND NOT (wallet = ANY($2))",
+    )
+    .bind(closed_epoch as i32).bind(&here)
+    .execute(db).await;
+}
+
+/// The level a wallet's BTB and Bears still carry, and the number of BTB that level now stands on. The price may fall:
+/// who holds as many BTB as when the level was reached keeps it. Levels 1 to 3 need no BTB.
+fn carried_level(level: i32, floor: f64, held: f64, price: f64, bears: u64) -> (i32, f64) {
+    if level <= 3 || bear_fast_track_level(bears) >= level {
+        return (level, floor);
+    }
+    // A hair less than before is rounding, not selling.
+    if (floor > 0.0 && held >= floor * 0.99) || held * price >= level_usd_requirement(level) {
+        return (level, floor);
+    }
+    let l = (4..level).rev().find(|l| bear_fast_track_level(bears) >= *l || held * price >= level_usd_requirement(*l)).unwrap_or(3);
+    (l, if l > 3 && held * price >= level_usd_requirement(l) { held } else { 0.0 })
+}
+
+/// After a week closed: who sold the BTB or Bears a level needs goes down to the level what is left carries. A wallet
+/// that could not be read keeps its level.
+async fn check_holdings(http: &reqwest::Client, db: &PgPool) {
+    use futures::StreamExt;
+    let Some(price) = crate::btb::btb_price(http).await.filter(|p| *p > 0.0) else { return };
+    let rows: Vec<(String, i32, f64)> = sqlx::query_as("SELECT wallet, level, level_btb_floor FROM rw_users WHERE level > 3").fetch_all(db).await.unwrap_or_default();
+    futures::stream::iter(rows).for_each_concurrent(4, |(w, level, floor)| async move {
+        let ((Some(now), before), Some(bears)) = futures::join!(btb_now_and_before(http, &w), bears_read(http, &w)) else { return };
+        let (l, f) = carried_level(level, floor, before.map_or(now, |b| b.min(now)), price, bears);
+        if l != level {
+            let _ = sqlx::query("UPDATE rw_users SET level = $2, level_btb_floor = $3 WHERE wallet = $1 AND level = $4").bind(&w).bind(l).bind(f).bind(level).execute(db).await;
+        }
+    }).await;
+}
+
 /// Once a day per wallet; the mark and the XP are stored together. False when today's was already given.
 async fn portfolio_xp(db: &PgPool, wallet: &str) -> Result<bool, String> {
     let e = |e: sqlx::Error| e.to_string();
@@ -677,6 +1665,7 @@ pub async fn wallet_status(wallet: &str) -> Value {
     let checked_today = last.is_some_and(|l| l >= today);
     // A streak that missed yesterday is already over.
     let streak = if last.is_some_and(|l| l >= today - DAY_MS) { streak } else { 0 };
+    let mining = build_mining_json(db, &w, None, None, 0).await;
     json!({
         "myPoints": mine, "requestedPointsTotal": total.unwrap_or(0.0), "requesterCount": earners, "claimable": 0,
         "balance": { "btb": to_f(waiting), "sentAtBtb": MIN_PAYOUT_BTB, "activeThisWeek": kept },
@@ -684,6 +1673,7 @@ pub async fn wallet_status(wallet: &str) -> Value {
         "checkedInToday": checked_today, "streak": streak, "longestStreak": longest, "checkIns": checkins,
         "lifetimeXp": points, "referralXp": ref_xp, "inviteCode": w.get(2..10),
         "nextCheckInXp": daily_xp(streak as i64 + if checked_today { 0 } else { 1 }),
+        "mining": mining,
         "recentXp": recent.iter().map(|(at, xp, why)| json!({ "at": chrono::DateTime::from_timestamp_millis(*at).map(|d| d.to_rfc3339()), "xp": xp, "reason": why })).collect::<Vec<_>>(),
         "payouts": paid.iter().map(|(ep, amt, st, tx)| json!({
             "weekEnded": chrono::DateTime::from_timestamp_millis(epoch_window(*ep as i64).1).map(|d| d.format("%Y-%m-%d").to_string()),
@@ -1029,6 +2019,15 @@ fn disperse_data(recipients: &[(String, U256)]) -> Vec<u8> {
 
 /// Every minute once live: follows a sent transaction, closes the week on Friday, and sends shares in batches.
 pub fn start(http: reqwest::Client) {
+    let h = http.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_mins(5)).await;
+            if live() && let Some(db) = db() && let Err(e) = settle_due_calls(&h, db).await {
+                tracing::warn!(error = %e, "market calls");
+            }
+        }
+    });
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(90)).await;
         loop {
@@ -1171,10 +2170,10 @@ pub async fn restored(db: &PgPool) -> Result<(), String> {
 async fn active(c: &mut sqlx::PgConnection, epoch: i64, only: Option<&str>) -> Result<std::collections::HashSet<String>, String> {
     let (from, to) = epoch_window(epoch);
     let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT wallet FROM rw_log WHERE at >= $1 AND at < $2 AND reason <> $3 AND ($5::text IS NULL OR wallet = $5)
+        "SELECT wallet FROM rw_log WHERE at >= $1 AND at < $2 AND reason <> $3 AND reason <> $6 AND ($5::text IS NULL OR wallet = $5)
          UNION SELECT wallet FROM rw_signals WHERE epoch = $4 AND ($5::text IS NULL OR wallet = $5)",
     )
-    .bind(from).bind(to).bind(REFERRAL_REASON).bind(epoch as i32).bind(only).fetch_all(c).await.map_err(|e| e.to_string())?;
+    .bind(from).bind(to).bind(REFERRAL_REASON).bind(epoch as i32).bind(only).bind(CALL_WON_REASON).fetch_all(c).await.map_err(|e| e.to_string())?;
     Ok(rows.into_iter().collect())
 }
 
@@ -1183,7 +2182,9 @@ async fn split(http: &reqwest::Client, db: &PgPool, s: &Signer, epoch: i64) -> R
     let wallets: Vec<String> = sqlx::query_scalar("SELECT wallet FROM rw_points WHERE epoch = $1 AND points > 0").bind(epoch as i32).fetch_all(db).await.map_err(|e| e.to_string())?;
     let hist = history(http, &wallets).await;
     let balance = balance_of(http, BTB, &s.address, "latest").await?;
-    settle(db, epoch, balance, &hist).await
+    settle(db, epoch, balance, &hist).await?;
+    check_holdings(http, db).await;
+    Ok(())
 }
 
 /// The pot is the balance less what is promised already, shared pro rata to the XP each wallet counts. Integer math, so
@@ -1244,7 +2245,9 @@ async fn settle(db: &PgPool, epoch: i64, balance: U256, hist: &std::collections:
     sqlx::query("UPDATE rw_epochs SET state = $2, pot_raw = $3, carry_raw = $4, total_points = $5, wallets = $6, settled_at = $7, error = NULL WHERE epoch = $1")
         .bind(epoch as i32).bind(if sending { "paying" } else { "paid" }).bind(pot.to_string()).bind((pot - shared).to_string())
         .bind(total as f64).bind(n).bind(now).execute(&mut *tx).await.map_err(e)?;
-    tx.commit().await.map_err(e)
+    tx.commit().await.map_err(e)?;
+    apply_weekly_decay(db, epoch).await;
+    Ok(())
 }
 
 /// Whether a wallet may read the admin view: ADMIN_WALLETS, comma separated.
@@ -1550,6 +2553,183 @@ mod tests {
         assert!(may_earn(&mut seen, 1, "other", "one more") && may_earn(&mut seen, 2, "ip", "one more"));
     }
 
+    #[test]
+    fn btb_mining_levels_multipliers_and_usd_requirements() {
+        let expected = [
+            (1, "Cub", 0.25, 0.0),
+            (2, "Scout", 0.50, 0.0),
+            (3, "Forager", 1.00, 0.0),
+            (4, "Hunter", 1.25, 10.0),
+            (5, "Grizzly", 1.50, 50.0),
+            (6, "Kodiak", 1.75, 100.0),
+            (7, "Polar", 2.00, 500.0),
+            (8, "Ursa Major", 2.50, 1000.0),
+        ];
+        for (lvl, name, mult, usd) in expected {
+            assert_eq!(level_name(lvl), name);
+            assert_eq!(level_multiplier(lvl), mult);
+            assert_eq!(level_usd_requirement(lvl), usd);
+        }
+        // Out-of-bounds levels clamp safely.
+        assert_eq!(level_name(0), "Cub");
+        assert_eq!(level_multiplier(-5), 0.25);
+        assert_eq!(level_name(99), "Ursa Major");
+        assert_eq!(level_multiplier(99), 2.50);
+        assert_eq!(level_usd_requirement(99), 1000.0);
+    }
+
+    #[test]
+    fn bear_fast_track_and_partner_tiers() {
+        assert_eq!(bear_fast_track_level(0), 0);
+        assert_eq!(bear_fast_track_level(1), 5);
+        assert_eq!(bear_fast_track_level(2), 5);
+        assert_eq!(bear_fast_track_level(3), 6);
+        assert_eq!(bear_fast_track_level(4), 6);
+        assert_eq!(bear_fast_track_level(5), 7);
+        assert_eq!(bear_fast_track_level(9), 7);
+        assert_eq!(bear_fast_track_level(10), 8);
+        assert_eq!(bear_fast_track_level(25), 8);
+
+        assert_eq!(partner_share_rate(0.0, 0), 0.10);
+        assert_eq!(partner_share_rate(500.0, 9), 0.10);
+        assert_eq!(partner_share_rate(99.9, 50), 0.10);
+        assert_eq!(partner_share_rate(100.0, 10), 0.15);
+        assert_eq!(partner_share_rate(1000.0, 49), 0.15);
+        assert_eq!(partner_share_rate(1000.0, 50), 0.20);
+        assert_eq!(partner_share_rate(5000.0, 100), 0.20);
+    }
+
+    #[test]
+    fn decay_shields_hold_streak_and_upgrade_progression() {
+        // Decay consumes a shield first, otherwise drops 1 level, flooring at Level 1.
+        assert_eq!(decay_step(6, 2), (6, 1));
+        assert_eq!(decay_step(6, 1), (6, 0));
+        assert_eq!(decay_step(6, 0), (5, 0));
+        assert_eq!(decay_step(2, 0), (1, 0));
+        assert_eq!(decay_step(1, 0), (1, 0));
+
+        assert_eq!(max_shields_for_level(3), 0);
+        assert_eq!(max_shields_for_level(4), 1);
+        assert_eq!(max_shields_for_level(6), 1);
+        assert_eq!(max_shields_for_level(7), 2);
+        assert_eq!(max_shields_for_level(8), 2);
+
+        assert!((hold_streak_multiplier(0) - 1.0).abs() < 1e-9);
+        assert!((hold_streak_multiplier(3) - 1.3).abs() < 1e-9);
+        assert!((hold_streak_multiplier(5) - 1.5).abs() < 1e-9);
+        assert!((hold_streak_multiplier(12) - 1.5).abs() < 1e-9);
+
+        // Level 1 -> 2 requires 3 active days + 2 actions.
+        let (ok, info) = next_level_info(1, 1, 2, 1, 0.0, 0.0, 0.0, 0, false);
+        assert!(!ok && info["level"] == 2 && info["missing"].as_array().unwrap().len() == 2);
+        let (ok, _) = next_level_info(1, 1, 3, 2, 0.0, 0.0, 0.0, 0, false);
+        assert!(ok);
+
+        // Level 3 -> 4 requires $10 BTB OR 1 Bear NFT.
+        let (ok, _) = next_level_info(3, 3, 14, 15, 0.0, 0.0, 5.0, 0, false);
+        assert!(!ok);
+        let (ok, _) = next_level_info(3, 3, 14, 15, 0.0, 1000.0, 10.0, 0, false);
+        assert!(ok);
+        let (ok, _) = next_level_info(3, 3, 14, 15, 0.0, 0.0, 0.0, 1, false);
+        assert!(ok);
+
+        // Comeback fast-track halves day/action requirements and honors level_btb_floor on price dips.
+        let (ok, _) = next_level_info(4, 5, 11, 18, 5000.0, 5000.0, 20.0, 0, false);
+        assert!(ok);
+
+        // Level 8 is max.
+        let (ok, info) = next_level_info(8, 8, 100, 500, 0.0, 0.0, 5000.0, 10, false);
+        assert!(!ok && info.is_null());
+
+        // Domain normalization & quest mapping.
+        assert_eq!(normalize_domain("https://App.Example.com:8080/path?q=1").as_deref(), Some("app.example.com"));
+        assert_eq!(normalize_domain("localhost"), None);
+        assert_eq!(quest_for_tool("wallet_portfolio", "portfolio").map(|q| q.0), Some("portfolio_check"));
+        for (tool, quest) in [("compare_yield", Some("yield_lab")), ("lending_rates", Some("yield_lab")), ("lp_range_sim", Some("yield_lab")), ("token_scan", Some("portfolio_check")), ("wallet_overview", Some("portfolio_check")), ("build_swap", None)] {
+            let spec = crate::registry_tools::find_by_legacy(tool).unwrap();
+            assert_eq!(quest_for_tool(tool, crate::registry_tools::track_of(spec.group, spec.read_only)).map(|q| q.0), quest, "{tool}");
+        }
+        assert_eq!(quest_for_tool("ask", "yield").map(|q| q.0), Some("yield_lab"));
+        assert_eq!(quest_for_tool("psx_quote", "markets").map(|q| q.0), Some("market_scout"));
+    }
+
+    #[test]
+    fn a_script_stays_at_level_2_and_sellers_go_down() {
+        // A month of free check-ins and quests is not enough; one real thing is.
+        let (ok, info) = next_level_info(2, 2, 30, 200, 0.0, 0.0, 0.0, 0, false);
+        assert!(!ok && info["missing"].as_array().unwrap().len() == 1);
+        assert!(next_level_info(2, 2, 7, 1, 0.0, 0.0, 0.0, 0, true).0 && next_level_info(2, 2, 7, 1, 0.0, 9e5, 10.0, 0, false).0);
+        assert!(info["activeDays"] == 7 && info["qualifyingActions"] == 1);
+
+        // Level 8 was reached with 1,000 BTB at $1. The price halves: kept. Half is sold: $500 carries level 7.
+        assert_eq!(carried_level(8, 1000.0, 1000.0, 0.5, 0), (8, 1000.0));
+        assert_eq!(carried_level(8, 1000.0, 500.0, 1.0, 0), (7, 500.0));
+        assert_eq!(carried_level(8, 1000.0, 0.0, 1.0, 0), (3, 0.0));
+        assert_eq!(carried_level(8, 1000.0, 0.0, 1.0, 3), (6, 0.0));
+        assert_eq!([quest_of_page("/stocks/NVDA"), quest_of_page("/pools"), quest_of_page("/portfolio"), quest_of_page("/mine/data"), quest_of_page("/")], [Some("markets"), Some("yield"), Some("portfolio"), None, None]);
+        assert_eq!(quest_for_tool("btb_rewards", "none"), None);
+        // The daily update names only calls that exist, with arguments that fit, and each ticks its quest.
+        let all = daily_update("0x1111111111111111111111111111111111111111", &json!({ "quests": quest_list(1.0, &["onchain_move".into()], None) }));
+        assert_eq!(all.as_array().unwrap().len(), 4);
+        for d in all.as_array().unwrap() {
+            for c in d["calls"].as_array().unwrap() {
+                let spec = crate::registry_tools::find_action(c["tool"].as_str().unwrap(), c["action"].as_str().unwrap()).unwrap_or_else(|| panic!("no {c}"));
+                crate::registry_tools::check_args(spec, c["args"].as_object().unwrap()).unwrap();
+                if d["quest"] != "market_call" {
+                    assert_eq!(Some(d["quest"].as_str().unwrap()), quest_for_tool(spec.legacy, crate::registry_tools::track_of(spec.group, spec.read_only)).map(|q| q.0), "{c}");
+                }
+            }
+        }
+        let day = |done: i64, ready: bool| json!({ "quests": [{ "title": "Look at the market", "done": false }, { "title": "Compare yields", "done": true }], "chest": { "completed": done, "ready": ready } });
+        assert_eq!(next_step(false, &day(0, false)), "Check in for today.");
+        assert_eq!(next_step(true, &day(1, false)), "Finish 2 more of these quests: Look at the market.");
+        assert!(next_step(true, &day(3, true)).contains("open the chest"));
+        // Carried by Bears, then those are sold; and a price that rose lets someone sell some.
+        assert_eq!(carried_level(8, 0.0, 0.0, 1.0, 10), (8, 0.0));
+        assert_eq!(carried_level(8, 0.0, 0.0, 1.0, 1), (5, 0.0));
+        assert_eq!(carried_level(8, 1000.0, 600.0, 2.0, 0), (8, 1000.0));
+        assert_eq!(carried_level(3, 0.0, 0.0, 1.0, 0), (3, 0.0));
+
+        assert_eq!((call_result("up", 10.0, 11.0), call_result("down", 10.0, 11.0), call_result("up", 10.0, 10.0)), (Some(true), Some(false), None));
+        let w = "0x88888888c90cd71b35830dabfd24743dbc135b51";
+        let dns = |t: &str| json!({ "Answer": [{ "type": 16, "data": t }] });
+        assert!(proves(&dns(&format!("\"{w}\"")), w) && !proves(&dns("\"0xother\""), w) && !proves(&json!({}), w));
+        assert_eq!(proof_name("www.example.com"), "_btb.example.com");
+    }
+
+    /// Real Postgres, an empty database: REWARDS_TEST_DB=postgres://... cargo test market_calls_get -- --ignored
+    #[tokio::test]
+    #[ignore]
+    async fn market_calls_get_their_result_once_and_earlier_users_keep_their_xp() {
+        let db = PgPool::connect(&std::env::var("REWARDS_TEST_DB").unwrap()).await.unwrap();
+        for stmt in SCHEMA.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            sqlx::query(stmt).execute(&db).await.unwrap();
+        }
+        sqlx::query("INSERT INTO rw_users (wallet, joined_at, checkins) VALUES ('old', 1, 40), ('new', 1, 0)").execute(&db).await.unwrap();
+        for _ in 0..2 {
+            welcome_earlier_users(&db).await.unwrap();
+        }
+        let users: Vec<(String, i32, i32)> = sqlx::query_as("SELECT wallet, level, active_days FROM rw_users ORDER BY wallet").fetch_all(&db).await.unwrap();
+        assert_eq!(users, [("new".into(), 1, 0), ("old".into(), 3, 40)]);
+        // Later a wallet at level 1 is not lifted again.
+        sqlx::query("UPDATE rw_users SET checkins = 9 WHERE wallet = 'new'").execute(&db).await.unwrap();
+        welcome_earlier_users(&db).await.unwrap();
+        assert_eq!(sqlx::query_scalar::<_, i32>("SELECT level FROM rw_users WHERE wallet = 'new'").fetch_one(&db).await.unwrap(), 1);
+
+        let now = now_ms();
+        for (w, dir, asset, age) in [("old", "up", "BTC", 25), ("new", "down", "BTC", 25), ("late", "up", "BTC", 5), ("none", "up", "ETH", 30)] {
+            sqlx::query("INSERT INTO rw_predictions (wallet, day, asset, direction, entry_price, created_at) VALUES ($1, 1, $2, $3, 100, $4)").bind(w).bind(asset).bind(dir).bind(now - age * 3_600_000).execute(&db).await.unwrap();
+        }
+        let prices = std::collections::HashMap::from([("BTC", 110.0)]);
+        assert_eq!((settle_calls(&db, now, &prices).await.unwrap(), settle_calls(&db, now, &prices).await.unwrap()), (2, 0));
+        let won: Vec<(String, bool, Option<bool>)> = sqlx::query_as("SELECT wallet, settled, won FROM rw_predictions ORDER BY wallet").fetch_all(&db).await.unwrap();
+        assert_eq!(won, [("late".into(), false, None), ("new".into(), true, Some(false)), ("none".into(), false, None), ("old".into(), true, Some(true))]);
+        let xp: Vec<(String, f64)> = sqlx::query_as("SELECT wallet, xp FROM rw_log").fetch_all(&db).await.unwrap();
+        assert_eq!(xp, [("old".into(), 20.0)]);
+        // A right call from before is not being active now.
+        assert!(active(&mut db.acquire().await.unwrap(), epoch_at(now), None).await.unwrap().is_empty());
+    }
+
     /// Real Postgres, an empty database: REWARDS_TEST_DB=postgres://... cargo test small_shares -- --ignored
     #[tokio::test]
     #[ignore]
@@ -1603,7 +2783,7 @@ mod tests {
         let s = wallet_status("p").await;
         assert_eq!((&s["myPoints"], &s["balance"]["activeThisWeek"]), (&json!(PORTFOLIO_XP), &json!(true)));
         let s = wallet_status("c").await;
-        assert_eq!((&s["balance"]["btb"], &s["balance"]["activeThisWeek"]), (&json!(100.0), &json!(false)));
+        assert_eq!((&s["balance"]["btb"], &s["balance"]["activeThisWeek"]), (&json!(100.0), &json!([g, g + 2].contains(&epoch_at(now_ms())))), "c did something in those weeks");
     }
 
     /// Real Postgres, an empty database: REWARDS_TEST_DB=postgres://... cargo test payouts_never -- --ignored

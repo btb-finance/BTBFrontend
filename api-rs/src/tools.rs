@@ -87,6 +87,7 @@ fn build_definitions() -> Vec<Value> {
     more.push(json!({ "name": "btb_rewards", "title": "BTB Friday rewards",
         "description": "BTB's weekly payout: this week's pot (BTB and USD), when it pays (Friday 00:00 UTC), how it works, and past weeks; with a wallet, its XP this week, live share, estimated BTB, and shares waiting to be claimed.",
         "inputSchema": { "type": "object", "properties": { "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" } } }, "annotations": read.clone() }));
+    more.push(crate::rewards::mining_definition());
     more.push(json!({ "name": "lp_range_sim", "title": "Compare LP range widths",
         "description": "For one pool, what different range widths would do over a period: fee APR, time in range, expected rebalances, impermanent loss at a typical move and at -50% to +50%, and the net against holding. Answers \"should I use ±2% or ±20%\" and \"how much impermanent loss would I take\". An estimate from the pool's measured data. For the biggest pools it also carries what really happened over the last 30 days: measured (each range with earnedUsd, priceMovesUsd and vsHoldUsd for your amount) and priceHistory (how the price moved).",
         "inputSchema": { "type": "object", "properties": {
@@ -688,6 +689,7 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         "aero_positions" => on_heap(|| crate::aero::manage::positions(args, ctx.http)).await.map(|mut v| { crate::aero::with_pools(&mut v, &ctx.snap.pools); v }),
         "build_aero_claim" => on_heap(|| crate::aero::manage::build_claim(args, ctx.http)).await,
         "build_aero_allocate" => on_heap(|| crate::aero::build_allocate(args, ctx.http)).await,
+        "btb_mining" => Err(bad("BTB Mining is played over the API or MCP of btb.finance.")),
         "btb_rewards" => Ok(crate::btb::rewards(ctx.http, opt_str(args, "wallet")?.as_deref()).await),
         "loan_health" => on_heap(|| crate::lend::loan_health(args, ctx)).await,
         "crash_test" => on_heap(|| crate::crashtest::crash_test(args, ctx)).await,

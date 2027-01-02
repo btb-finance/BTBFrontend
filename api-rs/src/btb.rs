@@ -361,7 +361,7 @@ pub async fn rewards(http: &reqwest::Client, wallet: Option<&str>) -> Value {
             "claimable": s["claimable"], "lastWeek": s["lastEpoch"],
             "note": "The estimate moves until Friday: more fees grow the pot, more XP from others shrinks the share.",
         });
-        for k in ["checkedInToday", "streak", "longestStreak", "checkIns", "lifetimeXp", "referralXp", "inviteCode", "nextCheckInXp", "recentXp", "payouts", "balance"] {
+        for k in ["checkedInToday", "streak", "longestStreak", "checkIns", "lifetimeXp", "referralXp", "inviteCode", "nextCheckInXp", "recentXp", "payouts", "balance", "mining"] {
             out["wallet"][k] = s[k].clone();
         }
         out["wallet"]["inviteLink"] = json!(s["inviteCode"].as_str().map(|c| format!("https://btb.finance/mine?ref={c}")));

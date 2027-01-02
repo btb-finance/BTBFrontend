@@ -29,6 +29,9 @@ pub async fn send(State(app): State<App>, h: HeaderMap, body: Bytes) -> Response
     // A connected wallet is always known to the agent: people ask about their own positions first. PSX Lens has none.
     let wallet = cookie_wallet(&h).filter(|w| is_evm(w) && !psx);
     let wanted = b["model"].as_str().filter(|m| !m.is_empty()).unwrap_or(super::config::AUTO_FREE).to_string();
+    if !psx {
+        crate::rewards::asked();
+    }
     let (owner_id, set_cookie) = store::owner(&h);
     let db = app.index.db.clone();
     let mut chat_id: Option<String> = None;

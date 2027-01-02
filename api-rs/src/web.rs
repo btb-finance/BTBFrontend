@@ -31,7 +31,7 @@ mod safetx_page;
 mod ui;
 mod pool_lp;
 mod swap_page;
-mod mine_page;
+pub(crate) mod mine_page;
 mod nav;
 mod watch_page;
 mod keys_page;

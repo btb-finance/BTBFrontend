@@ -130,10 +130,14 @@ pub(super) fn rewards() -> Qa {
     use crate::rewards as r;
     let n = |x: f64| thousands(x as u64);
     vec![
-        ("How do I earn BTB every Friday?".into(), "Collect points, called XP, during the week. Your part of all XP is your part of the week's BTB. The pot comes from fees, so some weeks are small, and the price of BTB can fall.".into()),
-        ("How much XP do I get for holding BTB?".into(), "1 XP a day for every 100 BTB in your wallet on Ethereum, from your second check in day in a row, and at most 10,000 XP a day.".into()),
-        ("What else gives XP?".into(), format!("A daily check in with $1 or more in a pool, {} XP for each swap or bridge, up to {} a day, and {} XP a day when your portfolio is looked up.", n(r::TX_XP), r::TX_XP_DAILY_CAP, n(r::PORTFOLIO_XP))),
+        ("How do I earn BTB every Friday?".into(), "Collect points, called XP, from Friday to Friday. Your part of all XP is your part of the week's BTB. The pot comes from trading fees, so some weeks are small, and the price of BTB can fall.".into()),
+        ("What should I do each day?".into(), "Check in, finish 3 of the 5 quests, and open the chest. It takes about two minutes and costs nothing. The day starts again at 00:00 UTC.".into()),
+        ("What gives the most XP?".into(), format!("Holding BTB: 1 XP a day for every 100 BTB in your wallet on Ethereum, up to {} XP a day, from your second check in day in a row. A swap or bridge made with BTB gives {} XP each, up to {} a day. These are the same at every level. A daily check in also gives XP when you have $1 or more in a pool.", n(r::HOLD_COUNTS_TO / 100.0), n(r::TX_XP), r::TX_XP_DAILY_CAP)),
+        ("What does my level do?".into(), "It decides how much the XP from quests, chests, Market Calls and check ins counts: a quarter at level 1, all of it at level 3, two and a half times at level 8.".into()),
+        ("Can I lose my level?".into(), "If you do nothing for a whole week you go down one level, unless you have a shield. From level 4 you also go down if you sell the BTB or Bears that level needs. If only the price of BTB falls, you keep your level.".into()),
+        ("Do I risk money in a Market Call?".into(), "No. You only guess if the price will be higher or lower in 24 hours. Right gives more XP, wrong costs nothing.".into()),
         ("When is my BTB sent?".into(), format!("On Friday, once you have {} BTB. Smaller amounts wait and grow. If you do nothing for a whole week, the waiting amount goes back to everyone.", n(r::MIN_PAYOUT_BTB))),
+        ("Can my AI app play for me?".into(), "Yes. Add btb.finance/api/mcp to Claude, Claude Code or another AI app, and say: play BTB Mining for me and tell me what is new. It checks in and opens the chest, and with each quest it tells you something useful: the news of the market, hacks, how your wallet is doing, and where your coins could earn more. It asks you for the Market Call, and only you can sign a transaction.".into()),
     ]
 }
 

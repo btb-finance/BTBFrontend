@@ -11,7 +11,7 @@ pub const GROUPS: [&[Item]; 2] = [
         Item("/portfolio", "Portfolio", "portfolio", "What you own", "H", "wallet balance positions net worth home"),
         Item("/swap", "Swap", "swap", "Trade any token", "X", "buy sell exchange convert"),
         Item("/earn", "Earn", "earn", "Interest on what you hold", "E", "lend lending borrow loan vault savings staking apy yield"),
-        Item("/mine", "Rewards", "mine", "Weekly BTB and your Bears", "R", "mine mining xp points check in checkin streak weekly claim invite"),
+        Item("/mine", "Rewards", "mine", "Play daily, earn BTB on Fridays", "R", "mine mining xp points check in checkin streak weekly claim invite"),
     ],
     &[
         Item("/ask", "Ask BTB", "ask", "Any question, plain answers", "A", "chat ai agent bear help"),
@@ -58,7 +58,7 @@ pub const SUBS: &[Sub] = &[
 type View = (&'static str, &'static str, &'static str);
 const VIEWS: &[(&str, &[View])] = &[
     ("Earn", &[("/earn", "All", "earn"), ("/earn/pendle", "Pendle", "pendle"), ("/earn/staking", "Staking", "staking"), ("/borrow", "Borrow", "borrow"), ("/loop", "Loops", "loop"), ("/allocate", "Aero votes", "allocate")]),
-    ("Rewards", &[("/mine", "Weekly BTB", "mine"), ("/nft", "Bears", "bears")]),
+    ("Rewards", &[("/mine", "Mining", "mine"), ("/nft", "Bears", "bears")]),
     ("API", &[("/developers", "Connect", "developers"), ("/account", "Keys", "account"), ("/docs", "Docs", "docs"), ("/try", "Try it", "try"), ("/data", "Data", "data"), ("/pricing", "Pricing", "pricing")]),
 ];
 

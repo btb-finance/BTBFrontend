@@ -549,6 +549,13 @@ async fn run() {
         .route("/api/v1/solana/send", post(solana_send))
         .route("/api/v1/admin/rewards/import", post(rewards_import))
         .route("/api/v1/admin/rewards/award", post(rewards_award))
+        .route("/api/v1/rewards/status", get(api_rewards_status))
+        .route("/api/v1/rewards/checkin", post(api_rewards_checkin))
+        .route("/api/v1/rewards/chest", post(api_rewards_chest))
+        .route("/api/v1/rewards/predict", post(api_rewards_predict))
+        .route("/api/v1/rewards/upgrade", post(api_rewards_upgrade))
+        .route("/api/v1/rewards/partner-domain", post(api_rewards_partner_domain))
+        .route("/embed/mine.js", get(web::mine_page::embed_mine_js))
         .route("/api/v1/admin/auto-manage/import", post(auto_import))
         .route("/api/v1/admin/auto-manage/command", post(auto_command))
         .route("/api/v1/auto-manage/start", post(auto_start))
@@ -707,14 +714,25 @@ async fn snapshot_now(app: &App) -> Option<Arc<snapshot::Snapshot>> {
 /// Every Rust tool call goes through here (MCP, REST, the web app): wallet reads come from the hourly cache.
 pub(crate) fn run_tool<'a>(app: &'a App, name: &'a str, args: &'a Map<String, Value>) -> ToolRun<'a> {
     Box::pin(async move {
+        // The game needs the whole app, not only what a tool gets. Asked for its schema, it answers like any other.
+        if (name == "btb_mining" || (name == "manage" && args.get("action").and_then(|a| a.as_str()) == Some("mining"))) && args.get("schema") != Some(&json!(true)) {
+            return rewards::play(app, &registry_tools::flatten_group_args(args)).await.map_err(tools::ToolError);
+        }
+        let track = registry_tools::find_by_legacy(name)
+            .map(|spec| registry_tools::track_of(spec.group, spec.read_only))
+            .unwrap_or("portfolio");
         if walletcache::TOOLS.contains(&name) {
             let r = walletcache::get(app, name, args).await.map_err(|e| tools::ToolError(keys::clean(e.0)));
             if let Ok(v) = &r {
-                rewards::tool_answered(name, args, v);
+                rewards::track_tool_call(name, track, args, v);
             }
             return r;
         }
-        run_tool_now(app, name, args).await.map_err(|e| tools::ToolError(keys::clean(e.0)))
+        let r = run_tool_now(app, name, args).await.map_err(|e| tools::ToolError(keys::clean(e.0)));
+        if let Ok(v) = &r && !registry_tools::is_meta(name) && !registry_tools::is_group(name) {
+            rewards::track_tool_call(name, track, args, v);
+        }
+        r
     })
 }
 
@@ -900,6 +918,13 @@ fn req_meta(h: &HeaderMap, kind: &'static str, wallet: Option<String>) -> ReqMet
     ReqMeta { ip: client_ip(h), ua: hdr("user-agent"), origin, wallet, kind }
 }
 
+/// An answer from a saved copy counts for the daily quests like a fresh one.
+fn played(tool: &str, args: &Map<String, Value>) {
+    if let Some(s) = registry_tools::find_by_legacy(tool) {
+        rewards::track_tool_call(tool, registry_tools::track_of(s.group, s.read_only), args, &Value::Null);
+    }
+}
+
 async fn run_rest(app: &App, tool: &str, args: Map<String, Value>, meta: &ReqMeta) -> Response {
     let Some(snap) = snapshot_now(app).await else {
         return rest_error(StatusCode::SERVICE_UNAVAILABLE, "warming_up", "The pool snapshot is still loading. Retry in a few seconds.");
@@ -932,6 +957,7 @@ async fn run_rest(app: &App, tool: &str, args: Map<String, Value>, meta: &ReqMet
     });
     if let Some((id, key)) = &ready_key && let Some(b) = READY.read().ok().filter(|g| g.0 == *id).and_then(|g| g.1.get(key).cloned()) {
         record(true);
+        played(tool, &args);
         return send_ready(&b);
     }
     let ttl_key = (ready_key.is_none() && ttl_public_read(tool) && !args.contains_key("wallet")).then(cache_arg_key);
@@ -942,6 +968,7 @@ async fn run_rest(app: &App, tool: &str, args: Map<String, Value>, meta: &ReqMet
             .and_then(|g| g.get(key).filter(|(t, generation, _)| ttl_ready_ok(tool, *t, *generation)).map(|(_, _, b)| b.clone()))
     {
         record(true);
+        played(tool, &args);
         return send_ready(&b);
     }
     // The feed counter before the run: a feed that refreshes during it marks this answer stale, never fresh.
@@ -1038,11 +1065,69 @@ fn caller_address(h: &HeaderMap, secret: Option<&str>) -> String {
 tokio::task_local! {
     /// The address behind the request being answered, for limits deep inside a tool (alerts.rs).
     pub(crate) static CALLER_IP: String;
+    /// Partner wallet or code for BTB Mining attribution (header, query param, or registered Origin/Referer).
+    pub(crate) static CALLER_PARTNER: Option<String>;
+    /// End-user EVM wallet for BTB Mining quest/level attribution (header, query param, or btb_wallet cookie).
+    pub(crate) static CALLER_USER: Option<String>;
+}
+
+fn is_evm_addr(w: &str) -> bool {
+    w.len() == 42 && w.starts_with("0x") && w[2..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn cookie_wallet(h: &HeaderMap) -> Option<String> {
+    let c = h.get("cookie")?.to_str().ok()?;
+    let w = c.split(';').filter_map(|p| p.trim().strip_prefix("btb_wallet=")).next()?.trim();
+    is_evm_addr(w).then(|| w.to_lowercase())
+}
+
+fn query_param(query: Option<&str>, key: &str) -> Option<String> {
+    query?.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=')?;
+        if k != key {
+            return None;
+        }
+        let v = v.trim();
+        (!v.is_empty()).then(|| v.to_string())
+    })
 }
 
 async fn with_caller(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
-    let ip = client_ip(req.headers());
-    CALLER_IP.scope(ip, next.run(req)).await
+    let (ip, mut partner, origin, user) = {
+        let h = req.headers();
+        let ip = client_ip(h);
+        let hdr = |k: &str| {
+            h.get(k)
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        };
+        let q = req.uri().query();
+        let partner = hdr("x-btb-partner").or_else(|| query_param(q, "partner"));
+        let origin = if partner.is_none() { hdr("origin").or_else(|| hdr("referer")) } else { None };
+        let user = hdr("x-btb-user")
+            .filter(|w| is_evm_addr(w))
+            .or_else(|| query_param(q, "wallet").filter(|w| is_evm_addr(w)))
+            .or_else(|| cookie_wallet(h))
+            .map(|w| w.to_lowercase());
+        (ip, partner, origin, user)
+    };
+    if partner.is_none()
+        && let Some(origin) = origin
+    {
+        partner = rewards::resolve_partner_domain(&origin).await;
+    }
+    let page = (req.method() == axum::http::Method::GET).then(|| req.uri().path().to_string());
+    let run = async move {
+        let r = next.run(req).await;
+        // Pages come from saved copies, so the visit itself ticks the quest.
+        if r.status().is_success() && let Some(p) = page {
+            rewards::page_seen(&p);
+        }
+        r
+    };
+    CALLER_IP.scope(ip, CALLER_PARTNER.scope(partner, CALLER_USER.scope(user, run))).await
 }
 
 fn has_api_key(h: &HeaderMap, q: &HashMap<String, String>) -> bool {
@@ -1434,6 +1519,12 @@ fn mcp_capabilities() -> Value {
 fn mcp_prompts_list() -> Value {
     json!([
         {
+            "name": "play-mining",
+            "title": "Play BTB Mining and get today's update",
+            "description": "Plays today's BTB Mining for a wallet and tells what is new: market, hacks, the wallet, and where coins earn more.",
+            "arguments": [{ "name": "wallet", "description": "0x EVM wallet address", "required": true }]
+        },
+        {
             "name": "audit-wallet",
             "title": "Audit wallet portfolio & LP health",
             "description": "Full wallet audit: token balances, LP positions, out-of-range warnings, unclaimed fees, and projected monthly fee income.",
@@ -1485,6 +1576,10 @@ fn mcp_prompts_list() -> Value {
 fn mcp_prompt_get(name: &str, args: &Map<String, Value>) -> Option<Value> {
     let g = |k: &str, def: &str| args.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or(def).to_string();
     let (desc, text) = match name {
+        "play-mining" => {
+            let w = g("wallet", "<wallet>");
+            ("BTB Mining and today's update", format!("Play today's BTB Mining for wallet {w}: call manage with action mining and do=checkin, then make the calls in dailyUpdate. Tell me what is new in plain words: market, hacks, my wallet, and where my coins could earn more, with the numbers and what I can do about it. Show me the market, then ask me for my Market Call. Open the chest when three quests are done, and finish with what I earned and what the next level needs."))
+        }
         "audit-wallet" => {
             let w = g("wallet", "<wallet>");
             ("Wallet audit", format!("Audit wallet {w}: call wallet_overview, wallet_pnl, and loan_health. Summarize total net worth, out-of-range LP positions, unclaimed fees, projected monthly fee income, and any risks."))
@@ -2047,6 +2142,118 @@ async fn rewards_award(h: HeaderMap, body: Bytes) -> Response {
     match rewards::forwarded_award(&v).await {
         Ok(v) => json_response(StatusCode::OK, &v),
         Err(e) => rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", &e),
+    }
+}
+
+fn cors_json(status: StatusCode, v: &Value) -> Response {
+    let body = Bytes::from(serde_json::to_vec(v).expect("json"));
+    (
+        status,
+        [
+            ("content-type", "application/json; charset=utf-8"),
+            ("cache-control", "no-store"),
+            ("access-control-allow-origin", "*"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// GET /api/v1/rewards/status?wallet=0x...: BTB Mining level, multiplier, daily quests, chest, prediction, and Friday share.
+async fn api_rewards_status(State(app): State<App>, Query(q): Query<HashMap<String, String>>, h: HeaderMap) -> Response {
+    let wallet = q
+        .get("wallet")
+        .map(|s| s.trim().to_string())
+        .filter(|w| is_evm_addr(w))
+        .or_else(|| accounts::session_wallet(&h))
+        .or_else(|| cookie_wallet(&h))
+        .map(|w| w.to_lowercase())
+        .unwrap_or_default();
+    let v = rewards::game_status(&app, &wallet).await;
+    cors_json(StatusCode::OK, &v)
+}
+
+/// POST /api/v1/rewards/checkin: daily Tap to Mine check-in via session, wallet cookie, or forwarded secret.
+async fn api_rewards_checkin(State(app): State<App>, h: HeaderMap, body: Bytes) -> Response {
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let hv = |k: &str| {
+        h.get(k)
+            .and_then(|x| x.to_str().ok())
+            .map(|s| s.split(',').next().unwrap_or("").trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let forwarded = rewards::secret_ok(hv("x-btb-forward").as_deref());
+    let (wallet, ip) = if forwarded {
+        (v["walletAddress"].as_str().or_else(|| v["wallet"].as_str()).map(str::to_lowercase), hv("x-client-ip").unwrap_or_default())
+    } else {
+        (accounts::session_wallet(&h).or_else(|| cookie_wallet(&h)), client_ip(&h))
+    };
+    let Some(wallet) = wallet.filter(|w| is_evm_addr(w)) else {
+        return rest_error(StatusCode::UNAUTHORIZED, "unauthorized", "Connect an EVM wallet or sign in first.");
+    };
+    let signal = rewards::Signal {
+        ip,
+        device_id: rewards::clean_id(v["deviceId"].as_str()),
+        fp_hash: rewards::clean_id(v["fpHash"].as_str()),
+    };
+    match rewards::check_in(&app, &wallet, signal, v["ref"].as_str()).await {
+        Ok(r) => cors_json(StatusCode::OK, &r),
+        Err(e) => rest_error(StatusCode::BAD_REQUEST, "checkin_failed", &e),
+    }
+}
+
+/// POST /api/v1/rewards/chest: opens the Daily Chest after completing at least 3 daily quests.
+async fn api_rewards_chest(h: HeaderMap) -> Response {
+    let Some(wallet) = accounts::session_wallet(&h).or_else(|| cookie_wallet(&h)).filter(|w| is_evm_addr(w)) else {
+        return rest_error(StatusCode::UNAUTHORIZED, "unauthorized", "Connect an EVM wallet or sign in first.");
+    };
+    match rewards::open_daily_chest(&wallet).await {
+        Ok(r) => cors_json(StatusCode::OK, &r),
+        Err(e) => rest_error(StatusCode::BAD_REQUEST, "chest_failed", &e),
+    }
+}
+
+/// POST /api/v1/rewards/predict { asset, direction }: places the free daily Up/Down Market Call.
+async fn api_rewards_predict(State(app): State<App>, h: HeaderMap, body: Bytes) -> Response {
+    let Some(wallet) = accounts::session_wallet(&h).or_else(|| cookie_wallet(&h)).filter(|w| is_evm_addr(w)) else {
+        return rest_error(StatusCode::UNAUTHORIZED, "unauthorized", "Connect an EVM wallet or sign in first.");
+    };
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let asset = v["asset"].as_str().unwrap_or("").trim().to_string();
+    let direction = v["direction"].as_str().unwrap_or("").trim().to_string();
+    if asset.is_empty() || direction.is_empty() {
+        return rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", "Send { asset, direction } (e.g. { \"asset\": \"BTC\", \"direction\": \"up\" }).");
+    }
+    match rewards::place_market_call(&app, &wallet, &asset, &direction).await {
+        Ok(r) => cors_json(StatusCode::OK, &r),
+        Err(e) => rest_error(StatusCode::BAD_REQUEST, "predict_failed", &e),
+    }
+}
+
+/// POST /api/v1/rewards/upgrade: upgrades the caller's BTB Mining level when eligible.
+async fn api_rewards_upgrade(State(app): State<App>, h: HeaderMap) -> Response {
+    let Some(wallet) = accounts::session_wallet(&h).or_else(|| cookie_wallet(&h)).filter(|w| is_evm_addr(w)) else {
+        return rest_error(StatusCode::UNAUTHORIZED, "unauthorized", "Connect an EVM wallet or sign in first.");
+    };
+    match rewards::upgrade_level(&app, &wallet).await {
+        Ok(r) => cors_json(StatusCode::OK, &r),
+        Err(e) => rest_error(StatusCode::BAD_REQUEST, "upgrade_failed", &e),
+    }
+}
+
+/// POST /api/v1/rewards/partner-domain { domain }: links a partner website origin to the signed-in wallet.
+async fn api_rewards_partner_domain(State(app): State<App>, h: HeaderMap, body: Bytes) -> Response {
+    let Some(wallet) = accounts::session_wallet(&h).filter(|w| is_evm_addr(w)) else {
+        return rest_error(StatusCode::UNAUTHORIZED, "unauthorized", "Sign in with your EVM wallet first.");
+    };
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let domain = v["domain"].as_str().unwrap_or("").trim().to_string();
+    if domain.is_empty() {
+        return rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", "Send { \"domain\": \"example.com\" }.");
+    }
+    match rewards::register_partner_domain(&app.http, &domain, &wallet).await {
+        Ok(r) => cors_json(StatusCode::OK, &r),
+        Err(e) => rest_error(StatusCode::BAD_REQUEST, "partner_domain_failed", &e),
     }
 }
 

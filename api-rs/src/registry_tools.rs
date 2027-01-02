@@ -49,7 +49,7 @@ pub const GROUPS: &[GroupSpec] = &[
     GroupSpec { name: "build", title: "Build unsigned transactions and sign links", summary: "Build unsigned swap, LP, lend, borrow, bridge, vault, launchpad and raw contract transactions with sign links. Never signs or sends.", read_only: true },
     GroupSpec { name: "tx", title: "Transaction, sign link and bridge status", summary: "Check on-chain transaction status, BTB sign link state and cross-chain bridge progress.", read_only: true },
     GroupSpec { name: "btb", title: "BTB rewards and BTB pairs", summary: "BTB weekly Friday rewards and BTB token liquidity pairs.", read_only: true },
-    GroupSpec { name: "manage", title: "Manage alerts and auto-management (writes state)", summary: "Create or delete price/yield alerts and configure LP auto-management. Modifies saved state.", read_only: false },
+    GroupSpec { name: "manage", title: "Manage alerts and auto-management (writes state)", summary: "Price and yield alerts, LP auto-management, and playing BTB Mining (the daily game). Modifies saved state.", read_only: false },
 ];
 
 pub const ACTIONS: &[ActionSpec] = &[
@@ -213,6 +213,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "manage", action: "follow_pools", legacy: "follow_pools", summary: "Follow pools with your account (needs your key)", read_only: false, market_data: false, example: r#"{"pools":["base:0x6c561b446416e1a00e8e93e221854d6ea4171372"]}"# },
     ActionSpec { group: "manage", action: "unfollow_pools", legacy: "unfollow_pools", summary: "Stop following pools (needs your key)", read_only: false, market_data: false, example: r#"{"pools":["base:0x6c561b446416e1a00e8e93e221854d6ea4171372"]}"# },
     ActionSpec { group: "manage", action: "followed_pools", legacy: "followed_pools", summary: "Pools your account follows, their figures now and what changed (needs your key)", read_only: false, market_data: false, example: r#"{}"# },
+    ActionSpec { group: "manage", action: "mining", legacy: "btb_mining", summary: "Play BTB Mining, the free daily game that earns a share of Friday's BTB: see the day, check in, call the market, open the chest, level up", read_only: false, market_data: false, example: r#"{"wallet":"0x...","do":"status"}"# },
 ];
 
 static LEGACY_DEF_MAP: LazyLock<HashMap<String, Value>> = LazyLock::new(|| {
@@ -509,6 +510,22 @@ pub fn action_schema_response(spec: &ActionSpec) -> Value {
     })
 }
 
+/// Map a tool registry group + read_only flag to its BTB Mining quest track (`"defi"`, `"markets"`, `"yield"` or `"portfolio"`).
+pub fn track_of(group: &str, read_only: bool) -> &'static str {
+    if !read_only {
+        return "defi";
+    }
+    match group {
+        "build" | "manage" | "tx" => "defi",
+        // Not a quest: the rewards page itself reads these.
+        "btb" | "contract" => "none",
+        "psx" | "stocks" | "token" | "price" | "funding" | "options" | "market" | "ask" => "markets",
+        "wallet" | "portfolio" | "scan" | "pool" | "pools" => "portfolio",
+        "yield" | "lend" | "sim" | "plan" | "smart_lps" => "yield",
+        _ => "markets",
+    }
+}
+
 /// Dispatch a grouped tool call (`token`, `pool`, ..., `manage`) or `find_tool`.
 pub async fn dispatch_grouped(name: &str, raw_args: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     if name == "find_tool" {
@@ -536,7 +553,7 @@ pub async fn dispatch_grouped(name: &str, raw_args: &Map<String, Value>, ctx: &C
     }
     let r = tools::call_legacy(spec.legacy, &merged, ctx).await;
     if let Ok(v) = &r {
-        crate::rewards::tool_answered(spec.legacy, &merged, v);
+        crate::rewards::track_tool_call(spec.legacy, track_of(spec.group, spec.read_only), &merged, v);
     }
     r
 }
